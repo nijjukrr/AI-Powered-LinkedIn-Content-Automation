@@ -45,12 +45,15 @@ Open your browser to `http://localhost:5678`.
 
 ---
 
-## Step 3: Import the Workflow
+## Step 3: Use the existing cloud workflow or import a fresh copy
 
+**Already have the personal scheduled workflow in n8n Cloud?** Keep using that existing workflow. Do not import a second copy just to connect this repository. Verify its active toggle, timezone, next scheduled execution, recent successful execution, LinkedIn OAuth credential, and Telegram credential directly in n8n Cloud.
+
+For a clean installation or recovery only:
 1. In n8n, click **+ Add workflow**.
 2. Click the **⋮** menu (top right) -> **Import from File...**.
 3. Choose [`workflows/linkedin_content_automation.json`](../workflows/linkedin_content_automation.json).
-4. Save the workflow immediately.
+4. Save the workflow and bind your own credentials and personal IDs. The repository export is sanitized, inactive, and is a backup/reference—not a copy of your already-running cloud workflow.
 
 ---
 
@@ -73,7 +76,7 @@ Open your browser to `http://localhost:5678`.
 
 ## Step 5: Testing Checklist (Safe Dry Run)
 
-The imported workflow is **inactive (`active: false`)** and sets LinkedIn visibility to **`CONNECTIONS`** by default so you never publish test posts publicly by accident.
+The **sanitized repository export** is inactive (`active: false`) and defaults LinkedIn visibility to `CONNECTIONS`. Your already-existing cloud workflow may have different settings. Verify the live cloud workflow itself; the repository JSON cannot prove its current active state or successful execution. The uploaded cloud export reviewed for this project specifies PUBLIC LinkedIn visibility, so test executions can publish publicly.
 
 1. **Run Offline Automated Tests Locally:**
    ```bash
@@ -88,7 +91,7 @@ The imported workflow is **inactive (`active: false`)** and sets LinkedIn visibi
    - `Hashtag generator /SEO`: Verify `output.Hashtags` is a non-empty array of `#` tags.
    - `Merge`: Verify 1 item containing both binary image data and JSON `output.Hashtags`.
 4. Reconnect `LinkedIn`, run one controlled test, and verify both the LinkedIn post and the `Notify on Telegram` message.
-5. Toggle the workflow **Active** only after verifying end-to-end execution.
+5. For a newly imported copy, toggle it **Active** only after verifying end-to-end execution. Do not toggle or duplicate your existing live workflow as part of the M3 dashboard setup.
 
 ---
 
