@@ -143,12 +143,14 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     assert.ok(html.includes("Gemini 503"));
   });
 
-  it("validates workflows/saas_content_generation.json has 9 nodes, single image, no LinkedIn/Telegram nodes, and AI Gateway models", () => {
+  it("validates workflows/saas_content_generation.json has 9 nodes, single image, Crypto HMAC credential, and zero $env usage", () => {
     const wfPath = path.resolve(import.meta.dirname, "../../../workflows/saas_content_generation.json");
-    const wf = JSON.parse(fs.readFileSync(wfPath, "utf-8"));
+    const rawJson = fs.readFileSync(wfPath, "utf-8");
+    const wf = JSON.parse(rawJson);
 
     assert.equal(wf.active, false);
     assert.equal(wf.nodes.length, 9);
+    assert.ok(!/\$env\b/.test(rawJson), "n8n Cloud workflow must not depend on unsupported $env variables");
 
     const nodeTypes = wf.nodes.map((n: any) => n.type);
     assert.ok(!nodeTypes.some((t: string) => /linkedIn|telegram/i.test(t)), "SaaS generation workflow must contain no LinkedIn or Telegram nodes");
@@ -160,5 +162,29 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     assert.equal(openAiNodes[0].parameters.model.value, "gpt-5.6-luna");
     assert.equal(geminiNodes.length, 1);
     assert.equal(geminiNodes[0].parameters.modelId.value, "models/gemini-3.1-flash-image");
+
+    const triggerNode = wf.nodes.find((n: any) => n.id === "m3-webhook-trigger");
+    assert.equal(triggerNode.parameters.authentication, "headerAuth");
+    assert.equal(triggerNode.credentials?.httpHeaderAuth?.id, null);
+
+    const cryptoNode = wf.nodes.find((n: any) => n.id === "m3-sign-callback");
+    assert.equal(cryptoNode.type, "n8n-nodes-base.crypto");
+    assert.equal(cryptoNode.parameters.action, "hmac");
+    assert.equal(cryptoNode.parameters.type, "SHA256");
+    assert.equal(cryptoNode.parameters.value, "={{ $json.canonicalString }}");
+    assert.equal(cryptoNode.parameters.encoding, "HEX");
+    assert.equal(cryptoNode.parameters.dataPropertyName, "signature");
+    assert.equal(cryptoNode.parameters.secret, undefined);
+    assert.equal(cryptoNode.credentials?.crypto?.id, null);
+    assert.equal(cryptoNode.credentials?.crypto?.name, "LinkedIn Studio HMAC Secret");
+
+    const sendNode = wf.nodes.find((n: any) => n.id === "m3-send-callback");
+    assert.equal(sendNode.parameters.specifyBody, "string");
+    assert.equal(sendNode.parameters.body, "={{ $json.rawBody }}");
+    const headerNames = sendNode.parameters.headerParameters.parameters.map((h: any) => h.name);
+    assert.ok(headerNames.includes("x-signature-sha256"));
+    assert.ok(headerNames.includes("x-request-timestamp"));
+    assert.ok(headerNames.includes("x-nonce"));
+    assert.ok(headerNames.includes("x-job-id"));
   });
 });

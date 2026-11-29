@@ -20,7 +20,7 @@ import { StorageService } from "../src/services/storage-service.js";
 import { NonceService } from "../src/services/nonce-service.js";
 import { getS3Config } from "../src/config/env.js";
 import { encrypt } from "../src/utils/crypto.js";
-import { signWebhookPayload } from "../src/utils/webhook-signer.js";
+import { signWebhookPayload, verifyWebhookSignature, buildCanonicalMessage } from "../src/utils/webhook-signer.js";
 
 const VALID_PNG_1X1 = Buffer.from(
   "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
@@ -792,5 +792,88 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
       if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
       else process.env.GEMINI_API_KEY = prevGemini;
     }
+  });
+
+  it("verifies n8n canonical message signing across Unicode, escaped JSON, empty fields, large payloads, and 5-minute boundaries", async () => {
+    const secret = process.env.N8N_WEBHOOK_SECRET!;
+    const unicodePayload = JSON.stringify({
+      event: "generation.completed",
+      jobId: "job_unicode_1",
+      correlationId: "corr_u1",
+      post: {
+        title: "AI Studio 🚀 — Café & Résumé",
+        body: "Line 1\\n\"Quoted\" text\n\nSecond paragraph — café.\n" + "x".repeat(40_000),
+        hashtags: ["AI"],
+        imagePrompt1: ""
+      },
+      images: [{ variationIndex: 1, storageKey: "generations/u1/job_unicode_1/variation-1.png", status: "READY" }]
+    });
+
+    const tsValid = Date.now();
+    const nonce = `${tsValid}_abc123defg`;
+    const signed = signWebhookPayload(unicodePayload, secret, { timestamp: tsValid, nonce });
+    assert.equal(
+      buildCanonicalMessage(tsValid, nonce, unicodePayload),
+      `${tsValid}.${nonce}.${unicodePayload}`
+    );
+    assert.equal(
+      verifyWebhookSignature({
+        rawBody: unicodePayload,
+        signature: signed.signature,
+        timestamp: tsValid,
+        nonce,
+        secret
+      }).isValid,
+      true
+    );
+
+    // 5-minute boundary check: 299s passes, 301s fails
+    const tsInside = Date.now() - 299_000;
+    const insideSig = signWebhookPayload(unicodePayload, secret, { timestamp: tsInside, nonce: "n_inside" });
+    assert.equal(
+      verifyWebhookSignature({
+        rawBody: unicodePayload,
+        signature: insideSig.signature,
+        timestamp: tsInside,
+        nonce: "n_inside",
+        secret
+      }).isValid,
+      true
+    );
+
+    const tsExpired = Date.now() - 301_000;
+    const expiredSig = signWebhookPayload(unicodePayload, secret, { timestamp: tsExpired, nonce: "n_expired" });
+    assert.equal(
+      verifyWebhookSignature({
+        rawBody: unicodePayload,
+        signature: expiredSig.signature,
+        timestamp: tsExpired,
+        nonce: "n_expired",
+        secret
+      }).isValid,
+      false
+    );
+
+    // Missing required headers rejected with 401 on /api/webhooks/n8n/callback
+    const missingSig = await request(app)
+      .post("/api/webhooks/n8n/callback")
+      .set("x-request-timestamp", String(tsValid))
+      .set("x-nonce", "n_missing_sig")
+      .send(unicodePayload);
+    assert.equal(missingSig.status, 401);
+
+    const missingTs = await request(app)
+      .post("/api/webhooks/n8n/callback")
+      .set("x-signature-sha256", signed.signature)
+      .set("x-nonce", "n_missing_ts")
+      .send(unicodePayload);
+    assert.equal(missingTs.status, 401);
+
+    const missingNonce = await request(app)
+      .post("/api/webhooks/n8n/callback")
+      .set("x-signature-sha256", signed.signature)
+      .set("x-request-timestamp", String(tsValid))
+      .send(unicodePayload);
+    assert.equal(missingNonce.status, 401);
   });
 });

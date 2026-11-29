@@ -147,14 +147,20 @@
         "action": "hmac",
         "type": "SHA256",
         "value": "={{ $json.canonicalString }}",
-        "secret": "={{ $env.N8N_WEBHOOK_SECRET }}",
+        "encoding": "HEX",
         "dataPropertyName": "signature"
       },
       "id": "m3-sign-callback",
       "name": "Sign Callback HMAC-SHA256",
       "type": "n8n-nodes-base.crypto",
       "typeVersion": 1,
-      "position": [1700, 300]
+      "position": [1700, 300],
+      "credentials": {
+        "crypto": {
+          "id": null,
+          "name": "LinkedIn Studio HMAC Secret"
+        }
+      }
     },
     {
       "parameters": {
