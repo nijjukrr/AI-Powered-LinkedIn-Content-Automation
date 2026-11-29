@@ -27,9 +27,28 @@ import {
   ApiError
 } from "../types/api";
 
-export const ResearchManager: React.FC = () => {
-  const [sessions, setSessions] = useState<ResearchSession[]>([]);
-  const [activeSession, setActiveSession] = useState<ResearchSession | null>(null);
+export function normalizeRetrievalStatus(status?: string | null): {
+  label: string;
+  className: string;
+} {
+  const normalized = (status ?? "").trim().toUpperCase();
+  if (normalized === "FETCHED" || normalized === "FAILED" || normalized === "FILTERED_SSRF") {
+    return { label: normalized, className: normalized.toLowerCase() };
+  }
+  return { label: normalized || "UNKNOWN", className: "unknown" };
+}
+
+export interface ResearchManagerProps {
+  initialActiveSession?: ResearchSession | null;
+  initialSessions?: ResearchSession[];
+}
+
+export const ResearchManager: React.FC<ResearchManagerProps> = ({
+  initialActiveSession = null,
+  initialSessions = []
+}) => {
+  const [sessions, setSessions] = useState<ResearchSession[]>(initialSessions);
+  const [activeSession, setActiveSession] = useState<ResearchSession | null>(initialActiveSession);
   const [loadingSessions, setLoadingSessions] = useState(false);
   const [researching, setResearching] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -513,9 +532,14 @@ export const ResearchManager: React.FC = () => {
                           </a>
                         </div>
                         <div className="source-actions">
-                          <span className={`retrieval-status ${source.retrievalStatus.toLowerCase()}`}>
-                            {source.retrievalStatus}
-                          </span>
+                          {(() => {
+                            const statusBadge = normalizeRetrievalStatus(source.retrievalStatus);
+                            return (
+                              <span className={`retrieval-status ${statusBadge.className}`}>
+                                {statusBadge.label}
+                              </span>
+                            );
+                          })()}
                           <button className="expand-btn" aria-label="Toggle details">
                             {isExpanded ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
                           </button>

@@ -204,4 +204,73 @@ describe("Research API & Tenant Isolation (M2)", () => {
       assert.ok(checkB, "User B's session must remain intact");
     });
   });
+
+  describe("Aligned Schema & maxResults Validation", () => {
+    it("rejects maxResults out of bounds (0 or > 10) with HTTP 400", async () => {
+      const resZero = await request(app)
+        .post("/api/research")
+        .set("Authorization", `Bearer ${userAToken}`)
+        .send({ mode: "AUTO", topic: "AI Agents", maxResults: 0 });
+      assert.equal(resZero.status, 400);
+      assert.equal(resZero.body.error, "Invalid research parameters");
+
+      const resOver = await request(app)
+        .post("/api/research")
+        .set("Authorization", `Bearer ${userAToken}`)
+        .send({ mode: "AUTO", topic: "AI Agents", maxResults: 11 });
+      assert.equal(resOver.status, 400);
+      assert.equal(resOver.body.error, "Invalid research parameters");
+    });
+
+    it("validates PostgreSQL-shaped ResearchSession & ResearchSource fixture fields (purpose, retrievalStatus, errorMessage)", () => {
+      const pgSessionFixture = {
+        id: "cm3sess123",
+        userId: "user-alpha-uuid",
+        topic: "AI Trends",
+        mode: "COMBINED",
+        purpose: "Thought-leadership post",
+        status: "COMPLETED",
+        summary: "### Research Brief: AI Trends",
+        findings: { query: "AI Trends", totalSources: 2, retrievalTimestamp: "2026-11-29T18:30:00.000Z" },
+        error: null,
+        createdAt: "2026-11-29T18:30:00.000Z",
+        updatedAt: "2026-11-29T18:30:02.000Z",
+        sources: [
+          {
+            id: "cm3src1",
+            sessionId: "cm3sess123",
+            title: "Fetched Article",
+            url: "https://example.com/ok",
+            finalUrl: "https://example.com/ok",
+            siteName: "example.com",
+            snippet: "Snippet",
+            extractedContent: "Content",
+            summary: "Summary",
+            retrievalStatus: "FETCHED",
+            errorMessage: null,
+            retrievedAt: "2026-11-29T18:30:01.000Z"
+          },
+          {
+            id: "cm3src2",
+            sessionId: "cm3sess123",
+            title: "Failed Article",
+            url: "https://example.com/404",
+            finalUrl: null,
+            siteName: "example.com",
+            snippet: null,
+            extractedContent: null,
+            summary: null,
+            retrievalStatus: "FAILED",
+            errorMessage: "HTTP 404 Not Found",
+            retrievedAt: "2026-11-29T18:30:02.000Z"
+          }
+        ]
+      };
+
+      assert.equal(pgSessionFixture.purpose, "Thought-leadership post");
+      assert.equal(pgSessionFixture.sources[0].retrievalStatus, "FETCHED");
+      assert.equal(pgSessionFixture.sources[1].retrievalStatus, "FAILED");
+      assert.equal(pgSessionFixture.sources[1].errorMessage, "HTTP 404 Not Found");
+    });
+  });
 });

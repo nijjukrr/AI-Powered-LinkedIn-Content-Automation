@@ -109,6 +109,7 @@ model ResearchSession {
   user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
   topic     String
   mode      ResearchMode    @default(AUTO)
+  purpose   String?         @db.Text
   status    ResearchStatus  @default(PENDING)
   summary   String?         @db.Text
   findings  Json?
@@ -132,6 +133,8 @@ model ResearchSource {
   snippet          String?         @db.Text
   extractedContent String?         @db.Text
   summary          String?         @db.Text
+  retrievalStatus  String          @default("FETCHED")
+  errorMessage     String?         @db.Text
   retrievedAt      DateTime        @default(now())
 
   @@index([sessionId])

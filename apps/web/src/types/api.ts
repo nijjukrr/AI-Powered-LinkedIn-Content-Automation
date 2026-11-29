@@ -42,30 +42,33 @@ export interface ScheduleUpdateInput {
   publishingMode?: PublishingMode;
 }
 
+export type ResearchRetrievalStatus = "FETCHED" | "FAILED" | "FILTERED_SSRF";
+
 export interface ResearchSource {
   id: string;
   sessionId: string;
   url: string;
+  finalUrl?: string | null;
   title: string | null;
   siteName: string | null;
   snippet: string | null;
   extractedContent: string | null;
   summary: string | null;
-  retrievalStatus: string;
+  retrievalStatus: ResearchRetrievalStatus | string;
   errorMessage?: string | null;
-  createdAt: string;
+  retrievedAt: string;
 }
 
 export interface ResearchSession {
   id: string;
   userId: string;
-  topic: string | null;
+  topic: string;
   mode: ResearchMode;
-  purpose: string | null;
+  purpose?: string | null;
   status: ResearchStatus;
   summary: string | null;
+  findings?: Record<string, unknown> | null;
   error?: string | null;
-  metadata?: Record<string, unknown> | null;
   createdAt: string;
   updatedAt: string;
   sources?: ResearchSource[];

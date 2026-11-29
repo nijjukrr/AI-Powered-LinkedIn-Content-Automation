@@ -236,6 +236,45 @@ describe("TinyFish Research Service (M2)", () => {
       assert.ok(urlsInResult.includes("https://site.com/search-unique"));
       assert.ok(urlsInResult.includes("https://site.com/manual-unique"));
     });
+
+    it("respects maxResults parameter in AUTO mode for search and fetch", async () => {
+      const service = createMockService();
+      let fetchedCount = 0;
+
+      globalThis.fetch = async (url: string | URL | Request, init?: RequestInit) => {
+        const urlStr = url.toString();
+        if (urlStr.includes("api.search.tinyfish.ai")) {
+          return new Response(JSON.stringify({
+            query: "maxResults test",
+            results: [
+              { url: "https://example.com/1", title: "One" },
+              { url: "https://example.com/2", title: "Two" },
+              { url: "https://example.com/3", title: "Three" },
+              { url: "https://example.com/4", title: "Four" }
+            ],
+            total_results: 4
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        if (urlStr.includes("api.fetch.tinyfish.ai")) {
+          const body = JSON.parse((init?.body as string) || "{}");
+          fetchedCount = (body.urls || []).length;
+          return new Response(JSON.stringify({
+            results: (body.urls || []).map((u: string) => ({ url: u, text: `Content for ${u}` })),
+            errors: []
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        }
+        return new Response("Not found", { status: 404 });
+      };
+
+      const result = await service.conductResearch({
+        mode: "AUTO",
+        topic: "maxResults test",
+        maxResults: 2
+      });
+
+      assert.equal(result.sources.length, 2);
+      assert.equal(fetchedCount, 2);
+    });
   });
 
   describe("Content Truncation & Contract Guard (10,000 max chars)", () => {

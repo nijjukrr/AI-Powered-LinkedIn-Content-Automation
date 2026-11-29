@@ -80,6 +80,7 @@ export interface ResearchRequest {
   urls?: string[];
   purpose?: string;
   maxSources?: number;
+  maxResults?: number;
   throwOnError?: boolean;
 }
 
@@ -324,12 +325,17 @@ export class TinyFishService {
     try {
       // 1. If AUTO or COMBINED, conduct search first
       if (mode === "AUTO" || mode === "COMBINED") {
+        const requestedLimit = request.maxSources ?? request.maxResults;
+        const effectiveLimit = requestedLimit
+          ? Math.max(1, Math.min(10, requestedLimit))
+          : (mode === "COMBINED" ? 4 : 6);
+
         const searchResults = await this.search(query, {
           purpose: purpose || `Research evidence and key points on topic: ${query}`,
-          limit: mode === "COMBINED" ? 4 : 6
+          limit: effectiveLimit
         });
 
-        const urlsToFetch = searchResults.map((s) => s.url).filter(Boolean).slice(0, 5);
+        const urlsToFetch = searchResults.map((s) => s.url).filter(Boolean).slice(0, effectiveLimit);
         let fetchedContent: TinyFishFetchItem[] = [];
 
         if (urlsToFetch.length > 0) {

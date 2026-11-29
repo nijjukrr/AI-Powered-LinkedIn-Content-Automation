@@ -303,7 +303,8 @@ const researchCreateSchema = z.object({
       { message: "Only HTTP and HTTPS URLs are permitted" }
     )
   ).max(10, "Maximum of 10 URLs allowed per research run").optional(),
-  purpose: z.string().trim().max(2000).optional()
+  purpose: z.string().trim().max(2000).optional(),
+  maxResults: z.number().int().min(1).max(10).optional()
 }).refine((data) => {
   if (data.mode === "AUTO" || data.mode === "COMBINED") {
     return Boolean(data.topic && data.topic.length >= 2);
@@ -328,7 +329,7 @@ app.post("/api/research", auth, researchRateLimiter, async (req, res, next) => {
     return res.status(400).json({ error: "Invalid research parameters", details: parsed.error.flatten() });
   }
 
-  const { topic, mode, urls = [], purpose } = parsed.data;
+  const { topic, mode, urls = [], purpose, maxResults } = parsed.data;
 
   // Validate candidate URLs against SSRF policies before invoking research
   if (urls.length > 0) {
@@ -355,6 +356,7 @@ app.post("/api/research", auth, researchRateLimiter, async (req, res, next) => {
         userId: res.locals.userId,
         topic: sessionTopic,
         mode,
+        purpose: purpose ?? null,
         status: "IN_PROGRESS"
       }
     });
@@ -364,7 +366,8 @@ app.post("/api/research", auth, researchRateLimiter, async (req, res, next) => {
       topic,
       mode,
       urls,
-      purpose
+      purpose,
+      maxSources: maxResults
     });
 
     // 3. Persist sources and update session status
@@ -380,6 +383,8 @@ app.post("/api/research", auth, researchRateLimiter, async (req, res, next) => {
             snippet: s.snippet,
             extractedContent: s.extractedContent,
             summary: s.summary,
+            retrievalStatus: s.retrievalStatus,
+            errorMessage: s.errorMessage ?? null,
             retrievedAt: new Date(s.retrievedAt)
           }
         });
