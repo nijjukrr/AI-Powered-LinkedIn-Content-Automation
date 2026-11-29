@@ -35,16 +35,59 @@ enum ResearchStatus {
   FAILED
 }
 
+enum AiProvider {
+  OPENAI
+  GEMINI
+}
+
+enum ExecutionMode {
+  PLATFORM_FREE
+  BYOK
+}
+
+enum EntitlementStatus {
+  AVAILABLE
+  RESERVED
+  CONSUMED
+}
+
+enum GenerationJobStatus {
+  PENDING
+  DISPATCHED
+  GENERATING_TEXT
+  GENERATING_IMAGES
+  COMPLETED
+  PARTIAL_FAILED
+  FAILED
+}
+
+enum GeneratedImageStatus {
+  PENDING
+  READY
+  FAILED
+}
+
+enum UsageOperation {
+  TEXT
+  IMAGE
+}
+
 model User {
-  id               String               @id @default(cuid())
-  email            String               @unique
-  passwordHash     String
-  displayName      String?
-  posts            Post[]
-  schedules        PublishingSchedule[]
-  researchSessions ResearchSession[]
-  createdAt        DateTime             @default(now())
-  updatedAt        DateTime             @updatedAt
+  id                  String                     @id @default(cuid())
+  email               String                     @unique
+  passwordHash        String
+  displayName         String?
+  posts               Post[]
+  schedules           PublishingSchedule[]
+  researchSessions    ResearchSession[]
+  freeEntitlement     FreeGenerationEntitlement?
+  providerConnections ProviderConnection[]
+  generationJobs      GenerationJob[]
+  generatedPosts      GeneratedPost[]
+  generatedImages     GeneratedImage[]
+  generationUsages    GenerationUsage[]
+  createdAt           DateTime                   @default(now())
+  updatedAt           DateTime                   @updatedAt
 }
 
 model Post {
@@ -104,19 +147,20 @@ model WebhookNonce {
 }
 
 model ResearchSession {
-  id        String          @id @default(cuid())
-  userId    String
-  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
-  topic     String
-  mode      ResearchMode    @default(AUTO)
-  purpose   String?         @db.Text
-  status    ResearchStatus  @default(PENDING)
-  summary   String?         @db.Text
-  findings  Json?
-  error     String?         @db.Text
-  sources   ResearchSource[]
-  createdAt DateTime        @default(now())
-  updatedAt DateTime        @updatedAt
+  id             String           @id @default(cuid())
+  userId         String
+  user           User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic          String
+  mode           ResearchMode     @default(AUTO)
+  purpose        String?          @db.Text
+  status         ResearchStatus   @default(PENDING)
+  summary        String?          @db.Text
+  findings       Json?
+  error          String?          @db.Text
+  sources        ResearchSource[]
+  generationJobs GenerationJob[]
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 
   @@index([userId, createdAt])
   @@index([status])
@@ -139,6 +183,125 @@ model ResearchSource {
 
   @@index([sessionId])
   @@index([url])
+}
+
+model FreeGenerationEntitlement {
+  id                String            @id @default(cuid())
+  userId            String            @unique
+  user              User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  status            EntitlementStatus @default(AVAILABLE)
+  reservedJobId     String?           @unique
+  reservedAt        DateTime?
+  consumedAt        DateTime?
+  refundedAt        DateTime?
+  lastFailureReason String?           @db.Text
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+}
+
+model ProviderConnection {
+  id              String     @id @default(cuid())
+  userId          String
+  user            User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  provider        AiProvider
+  label           String?
+  encryptedApiKey String     @db.Text
+  keyPreview      String
+  keyVersion      String     @default("v1")
+  isActive        Boolean    @default(true)
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  @@unique([userId, provider])
+  @@index([userId, isActive])
+}
+
+model GenerationJob {
+  id                String              @id @default(cuid())
+  userId            String
+  user              User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  researchSessionId String?
+  researchSession   ResearchSession?    @relation(fields: [researchSessionId], references: [id], onDelete: SetNull)
+  idempotencyKey    String
+  correlationId     String              @unique
+  executionMode     ExecutionMode
+  status            GenerationJobStatus @default(PENDING)
+  topic             String
+  audience          String?
+  tone              String?
+  retryCount        Int                 @default(0)
+  maxRetries        Int                 @default(2)
+  reservedUntil     DateTime?
+  errorMessage      String?             @db.Text
+  post              GeneratedPost?
+  images            GeneratedImage[]
+  usages            GenerationUsage[]
+  createdAt         DateTime            @default(now())
+  updatedAt         DateTime            @updatedAt
+  completedAt       DateTime?
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model GeneratedPost {
+  id              String        @id @default(cuid())
+  jobId           String        @unique
+  job             GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId          String
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  title           String
+  body            String        @db.Text
+  hashtags        String[]      @default([])
+  imagePrompt1    String?       @db.Text
+  imagePrompt2    String?       @db.Text
+  selectedImageId String?
+  isEdited        Boolean       @default(false)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  @@index([userId, createdAt])
+}
+
+model GeneratedImage {
+  id             String               @id @default(cuid())
+  jobId          String
+  job            GenerationJob        @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  userId         String
+  user           User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  variationIndex Int
+  storageKey     String               @unique
+  mimeType       String               @default("image/png")
+  sizeBytes      Int?
+  width          Int?
+  height         Int?
+  promptUsed     String?              @db.Text
+  status         GeneratedImageStatus @default(PENDING)
+  errorMessage   String?              @db.Text
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+
+  @@unique([jobId, variationIndex])
+  @@index([userId, createdAt])
+}
+
+model GenerationUsage {
+  id            String         @id @default(cuid())
+  userId        String
+  user          User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  jobId         String
+  job           GenerationJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  provider      AiProvider
+  model         String
+  operation     UsageOperation
+  executionMode ExecutionMode
+  tokensUsed    Int?
+  status        String
+  createdAt     DateTime       @default(now())
+
+  @@index([userId, createdAt])
+  @@index([jobId])
 }
 
 

@@ -135,6 +135,53 @@ export const getWebhookConfig = (): WebhookConfig => {
   };
 };
 
+export interface S3StorageConfig {
+  endpoint: string;
+  accessKeyId: string;
+  secretAccessKey: string;
+  region: string;
+  bucketName: string;
+}
+
+/**
+ * Retrieves S3-compatible object storage configuration (e.g., Neon Object Storage).
+ * Returns null when unconfigured so callers can fail closed in production or use isolated dev storage in non-production.
+ */
+export const getS3Config = (): S3StorageConfig | null => {
+  const endpoint = process.env.AWS_ENDPOINT_URL_S3?.trim();
+  const accessKeyId = process.env.AWS_ACCESS_KEY_ID?.trim();
+  const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY?.trim();
+  const region = process.env.AWS_REGION?.trim() || "us-east-2";
+  const bucketName = process.env.S3_BUCKET_NAME?.trim();
+
+  if (!endpoint || !accessKeyId || !secretAccessKey || !bucketName) {
+    return null;
+  }
+
+  return { endpoint, accessKeyId, secretAccessKey, region, bucketName };
+};
+
+/**
+ * Validates and retrieves the outbound n8n M3 generation webhook URL and shared secret.
+ */
+export const getGenerationWebhookConfig = (): WebhookConfig => {
+  const webhookUrl = process.env.N8N_GENERATION_WEBHOOK_URL?.trim();
+  const webhookSecret = process.env.N8N_WEBHOOK_SECRET?.trim();
+
+  if (!webhookUrl) {
+    throw new Error("n8n generation webhook URL is not configured");
+  }
+  if (!webhookSecret || webhookSecret.length < 32) {
+    throw new Error("n8n webhook secret must be configured with at least 32 characters");
+  }
+
+  return { webhookUrl, webhookSecret };
+};
+
+export const getPublicApiBaseUrl = (): string => {
+  return (process.env.PUBLIC_API_BASE_URL?.trim() || `http://localhost:${getPort()}`).replace(/\/+$/, "");
+};
+
 /**
  * Retrieves the TinyFish API key from environment variables.
  * Fails closed if missing or empty.
