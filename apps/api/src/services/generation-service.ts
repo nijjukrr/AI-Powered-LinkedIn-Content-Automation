@@ -3,7 +3,16 @@ import type { PrismaClient, AiProvider, ExecutionMode, GenerationJobStatus } fro
 import { decrypt } from "../utils/crypto.js";
 import { signWebhookPayload } from "../utils/webhook-signer.js";
 import { safeFetch, validateOutboundUrl, SSRFProtectionError } from "../utils/ssrf.js";
-import { getGenerationWebhookConfig, getPublicApiBaseUrl, getOpenAiTextModel, getGeminiImageModel, isProduction } from "../config/env.js";
+import {
+  getGenerationWebhookConfig,
+  getPublicApiBaseUrl,
+  getOpenAiTextModel,
+  getGeminiImageModel,
+  isPlatformFreeEnabled,
+  getPlatformFreeDailyLimit,
+  isEmailVerificationRequiredForFree,
+  isProduction
+} from "../config/env.js";
 import { NonceService } from "./nonce-service.js";
 import { EntitlementService, EntitlementError } from "./entitlement-service.js";
 import { buildGenerationPrompts, validateGeneratedPostPayload } from "./prompt-builder.js";
@@ -147,7 +156,44 @@ export class GenerationService {
       decryptedOpenAiKey = decrypt(openAiConn!.encryptedApiKey);
       decryptedGeminiKey = decrypt(geminiConn!.encryptedApiKey);
     } else {
-      // PLATFORM_FREE: fail closed if n8n generation webhook is unconfigured or fails SSRF
+      // PLATFORM_FREE: enforce global kill switch, email verification (when enabled), daily cap, and fail-closed webhook/SSRF
+      if (!isPlatformFreeEnabled()) {
+        throw new GenerationError(
+          "Platform-funded free generation is currently disabled",
+          503,
+          "PLATFORM_FREE_DISABLED"
+        );
+      }
+      if (isEmailVerificationRequiredForFree()) {
+        const userRecord = await (this.prisma as any).user?.findUnique?.({ where: { id: input.userId } });
+        const verified = Boolean(userRecord && (userRecord.emailVerified === true || userRecord.emailVerifiedAt != null));
+        if (!verified) {
+          throw new GenerationError(
+            "Verified email is required before using platform-funded free generation",
+            403,
+            "EMAIL_VERIFICATION_REQUIRED"
+          );
+        }
+      }
+      const dailyLimit = getPlatformFreeDailyLimit();
+      if (dailyLimit !== null && typeof this.prisma.generationJob?.count === "function") {
+        const startOfUtcDay = new Date();
+        startOfUtcDay.setUTCHours(0, 0, 0, 0);
+        const todayCount = await this.prisma.generationJob.count({
+          where: {
+            executionMode: "PLATFORM_FREE",
+            createdAt: { gte: startOfUtcDay }
+          }
+        });
+        if (todayCount >= dailyLimit) {
+          throw new GenerationError(
+            "Global daily free-generation limit reached. Please use BYOK or try again tomorrow.",
+            429,
+            "PLATFORM_FREE_DAILY_LIMIT_REACHED"
+          );
+        }
+      }
+
       try {
         webhookConfig = getGenerationWebhookConfig();
       } catch {
@@ -787,6 +833,13 @@ export class GenerationService {
         decrypt(geminiConn.encryptedApiKey)
       );
     } else {
+      if (!isPlatformFreeEnabled()) {
+        throw new GenerationError(
+          "Platform-funded free generation is currently disabled",
+          503,
+          "PLATFORM_FREE_DISABLED"
+        );
+      }
       const webhookConfig = getGenerationWebhookConfig();
       // Ensure entitlement is reserved for this job (either still RESERVED or re-reserve if previously refunded)
       const ent = await this.entitlement.getOrCreateEntitlement(userId);

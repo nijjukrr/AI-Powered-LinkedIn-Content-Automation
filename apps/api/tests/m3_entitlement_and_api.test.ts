@@ -130,6 +130,13 @@ function createMockM3Prisma() {
         if (!j) throw new Error("Job not found");
         return hydrateJob(j);
       },
+      count: async ({ where }: any) => {
+        return Array.from(jobs.values()).filter((j) => {
+          if (where?.executionMode && j.executionMode !== where.executionMode) return false;
+          if (where?.createdAt?.gte && j.createdAt < where.createdAt.gte) return false;
+          return true;
+        }).length;
+      },
       findFirst: async ({ where }: any) => {
         const j = jobs.get(where.id);
         if (!j || j.userId !== where.userId) return null;
@@ -699,6 +706,100 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
         if (prev[k] === undefined) delete process.env[k];
         else process.env[k] = prev[k];
       }
+    }
+  });
+
+  it("enforces configurable PLATFORM_FREE kill switch, daily limit, and email verification without requiring OPENAI_API_KEY/GEMINI_API_KEY", async () => {
+    const prisma = createMockM3Prisma();
+    const verifiedUsers = new Set(["user_verified"]);
+    (prisma as any).user = {
+      findUnique: async ({ where }: any) =>
+        verifiedUsers.has(where.id)
+          ? { id: where.id, emailVerified: true }
+          : { id: where.id, emailVerified: false }
+    };
+
+    const service = new GenerationService({
+      prisma,
+      storageService: new StorageService({ s3Config: null, allowLocalFallback: true }),
+      entitlementService: new EntitlementService(prisma),
+      nonceService: new NonceService(prisma)
+    });
+
+    const prevEnabled = process.env.PLATFORM_FREE_ENABLED;
+    const prevDaily = process.env.PLATFORM_FREE_DAILY_LIMIT;
+    const prevVerify = process.env.REQUIRE_EMAIL_VERIFICATION_FOR_FREE;
+    const prevWebhook = process.env.N8N_GENERATION_WEBHOOK_URL;
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    const prevGemini = process.env.GEMINI_API_KEY;
+
+    delete process.env.OPENAI_API_KEY;
+    delete process.env.GEMINI_API_KEY;
+    process.env.N8N_GENERATION_WEBHOOK_URL = "https://127.0.0.1/webhook/free";
+
+    try {
+      // 1. Global kill switch
+      process.env.PLATFORM_FREE_ENABLED = "false";
+      await assert.rejects(
+        () =>
+          service.createAndExecuteGeneration({
+            userId: "user_verified",
+            topic: "Kill switch test",
+            executionMode: "PLATFORM_FREE",
+            idempotencyKey: "idem_ks_1"
+          }),
+        (e: any) => e?.statusCode === 503 && e?.code === "PLATFORM_FREE_DISABLED"
+      );
+
+      // 2. Email verification eligibility
+      process.env.PLATFORM_FREE_ENABLED = "true";
+      process.env.REQUIRE_EMAIL_VERIFICATION_FOR_FREE = "true";
+      await assert.rejects(
+        () =>
+          service.createAndExecuteGeneration({
+            userId: "user_unverified",
+            topic: "Email check test",
+            executionMode: "PLATFORM_FREE",
+            idempotencyKey: "idem_ev_1"
+          }),
+        (e: any) => e?.statusCode === 403 && e?.code === "EMAIL_VERIFICATION_REQUIRED"
+      );
+
+      // 3. Global daily limit (1 per UTC day)
+      process.env.PLATFORM_FREE_DAILY_LIMIT = "1";
+      await prisma.generationJob.create({
+        data: {
+          userId: "other_user",
+          idempotencyKey: "idem_daily_existing",
+          correlationId: "corr_daily_1",
+          executionMode: "PLATFORM_FREE",
+          status: "COMPLETED",
+          topic: "Earlier today"
+        }
+      });
+      await assert.rejects(
+        () =>
+          service.createAndExecuteGeneration({
+            userId: "user_verified",
+            topic: "Daily cap test",
+            executionMode: "PLATFORM_FREE",
+            idempotencyKey: "idem_daily_2"
+          }),
+        (e: any) => e?.statusCode === 429 && e?.code === "PLATFORM_FREE_DAILY_LIMIT_REACHED"
+      );
+    } finally {
+      if (prevEnabled === undefined) delete process.env.PLATFORM_FREE_ENABLED;
+      else process.env.PLATFORM_FREE_ENABLED = prevEnabled;
+      if (prevDaily === undefined) delete process.env.PLATFORM_FREE_DAILY_LIMIT;
+      else process.env.PLATFORM_FREE_DAILY_LIMIT = prevDaily;
+      if (prevVerify === undefined) delete process.env.REQUIRE_EMAIL_VERIFICATION_FOR_FREE;
+      else process.env.REQUIRE_EMAIL_VERIFICATION_FOR_FREE = prevVerify;
+      if (prevWebhook === undefined) delete process.env.N8N_GENERATION_WEBHOOK_URL;
+      else process.env.N8N_GENERATION_WEBHOOK_URL = prevWebhook;
+      if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenAi;
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
     }
   });
 });

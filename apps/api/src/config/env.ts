@@ -197,6 +197,36 @@ export const getGeminiImageModel = (): string => {
 };
 
 /**
+ * Global enable/disable kill switch for platform-funded free generation.
+ * Default: enabled (true) unless explicitly set to "false" / "0" / "no".
+ */
+export const isPlatformFreeEnabled = (): boolean => {
+  const raw = process.env.PLATFORM_FREE_ENABLED?.trim().toLowerCase();
+  if (!raw) return true;
+  return raw !== "false" && raw !== "0" && raw !== "no";
+};
+
+/**
+ * Configurable global daily cap on PLATFORM_FREE generation jobs (UTC day).
+ * Default: null (no global daily cap enforced unless configured to a positive integer).
+ */
+export const getPlatformFreeDailyLimit = (): number | null => {
+  const raw = process.env.PLATFORM_FREE_DAILY_LIMIT?.trim();
+  if (!raw) return null;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+/**
+ * Configurable email-verification requirement for PLATFORM_FREE generation.
+ * Default: false (until email verification column and delivery are enabled).
+ */
+export const isEmailVerificationRequiredForFree = (): boolean => {
+  const raw = process.env.REQUIRE_EMAIL_VERIFICATION_FOR_FREE?.trim().toLowerCase();
+  return raw === "true" || raw === "1" || raw === "yes";
+};
+
+/**
  * Retrieves the TinyFish API key from environment variables.
  * Fails closed if missing or empty.
  */
