@@ -1,0 +1,17 @@
+{
+  "name": "linkedin-ai-studio",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": ["apps/api", "apps/web"],
+  "scripts": {
+    "dev:api": "npm run dev --workspace @linkedin-studio/api",
+    "dev:web": "npm run dev --workspace @linkedin-studio/web",
+    "build:api": "npm run build --workspace @linkedin-studio/api",
+    "build:web": "npm run build --workspace @linkedin-studio/web",
+    "db:generate": "npm run prisma:generate --workspace @linkedin-studio/api",
+    "db:migrate": "npm run prisma:migrate --workspace @linkedin-studio/api"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
