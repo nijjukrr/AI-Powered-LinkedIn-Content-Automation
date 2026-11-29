@@ -12,9 +12,25 @@ permissions:
 jobs:
   validate:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci_test_user
+          POSTGRES_PASSWORD: ci_test_password
+          POSTGRES_DB: linkedin_studio_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
     env:
-      DATABASE_URL: "postgresql://ci:ci@localhost:5432/linkedin_studio"
+      DATABASE_URL: "postgresql://ci_test_user:ci_test_password@localhost:5432/linkedin_studio_test"
+      TEST_DATABASE_URL: "postgresql://ci_test_user:ci_test_password@localhost:5432/linkedin_studio_test"
       JWT_SECRET: "ci-only-secret-that-is-longer-than-thirty-two-characters"
+      REQUIRE_LIVE_DATABASE: "true"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -35,11 +51,17 @@ jobs:
       - name: Generate Prisma client
         run: npm run db:generate
 
+      - name: Apply Prisma schema to CI database
+        run: npm run db:push
+
       - name: Build API
         run: npm run build:api
 
-      - name: Run API tests
+      - name: Run API unit & route tests
         run: npm run test --workspace @linkedin-studio/api
+
+      - name: Run genuine Prisma PostgreSQL integration tests
+        run: npm run test:integration --workspace @linkedin-studio/api
 
       - name: Build dashboard
         run: npm run build:web
