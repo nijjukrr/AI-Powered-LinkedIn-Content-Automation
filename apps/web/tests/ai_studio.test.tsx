@@ -149,8 +149,14 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     const wf = JSON.parse(rawJson);
 
     assert.equal(wf.active, false);
-    assert.equal(wf.nodes.length, 14);
+    assert.equal(wf.nodes.length, 15);
     assert.ok(!/\$env\b/.test(rawJson), "n8n Cloud workflow must not depend on unsupported $env variables");
+
+    const validateInputNode = wf.nodes.find((n: any) => n.id === "m3-validate-input");
+    assert.ok(validateInputNode);
+    assert.ok(validateInputNode.parameters.jsCode.includes("liver-idaho-bye-manor.trycloudflare.com"));
+    const prepareNode = wf.nodes.find((n: any) => n.id === "m3-prepare-callback");
+    assert.ok(prepareNode.parameters.jsCode.includes("crypto.randomUUID()"));
 
     const nodeTypes = wf.nodes.map((n: any) => n.type);
     assert.ok(!nodeTypes.some((t: string) => /linkedIn|telegram/i.test(t)), "SaaS generation workflow must contain no LinkedIn or Telegram nodes");

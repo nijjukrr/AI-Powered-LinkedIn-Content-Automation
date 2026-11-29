@@ -32,8 +32,18 @@
     },
     {
       "parameters": {
+        "jsCode": "const TRUSTED_CALLBACK_HOSTS = ['liver-idaho-bye-manor.trycloudflare.com'];\nconst body = $input.first().json.body || $input.first().json;\nif (!body || typeof body !== 'object') throw new Error('Invalid generation request body.');\nconst jobId = String(body.jobId || '').trim();\nconst correlationId = String(body.correlationId || '').trim();\nif (!jobId || !correlationId) throw new Error('Missing required jobId or correlationId.');\nconst userPrompt = String(body.prompts?.userPrompt || body.topic || '').trim();\nif (!userPrompt || userPrompt.length < 2) throw new Error('Missing required topic or prompts.userPrompt.');\nconst callbackUrl = String(body.callbackUrl || '').trim();\nlet parsedCb;\ntry {\n  parsedCb = new URL(callbackUrl);\n} catch {\n  throw new Error('Malformed callbackUrl.');\n}\nif (parsedCb.protocol !== 'https:' || !TRUSTED_CALLBACK_HOSTS.includes(parsedCb.hostname)) {\n  throw new Error(`Untrusted callbackUrl host: ${parsedCb.hostname}`);\n}\nconst target = Array.isArray(body.uploadTargets) ? body.uploadTargets[0] : null;\nif (!target || !target.uploadUrl || !target.storageKey) {\n  throw new Error('Missing uploadTargets[0] uploadUrl or storageKey.');\n}\nconst audience = String(body.audience || '').trim() || 'Professionals, builders, and tech learners';\nconst tone = String(body.tone || '').trim() || 'conversational, practical, and insightful';\nreturn [{ json: { jobId, correlationId, topic: String(body.topic || userPrompt).trim(), audience, tone, userPrompt, callbackUrl, uploadTarget: target } }];"
+      },
+      "id": "m3-validate-input",
+      "name": "Validate & Normalize Input",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [300, 300]
+    },
+    {
+      "parameters": {
         "promptType": "define",
-        "text": "=You are a linkedin content creator and copywriter writing for {{ $json.body.audience || 'college students and fresh graduates' }}. Write in a {{ $json.body.tone || 'relatable, honest, practical' }} tone.\n\nTopic and Context:\n{{ $json.body.prompts && $json.body.prompts.userPrompt ? $json.body.prompts.userPrompt : ($json.body.topic || '') }}\n\nRequirements:\n- Generate text content for a linkedin post.\n- Do NOT include any hashtags in the post content; hashtags are added separately.\n- Do NOT fabricate personal experiences, fake metrics, or unverified statistics.\n- Also describe a suitable, realistic image for the post in \"image description\".",
+        "text": "=You are a linkedin content creator and copywriter writing for {{ $json.audience }}. Write in a {{ $json.tone }} tone.\n\nTopic and Context:\n{{ $json.userPrompt }}\n\nRequirements:\n- Generate text content for a linkedin post.\n- Do NOT include any hashtags in the post content; hashtags are added separately.\n- Do NOT fabricate personal experiences, fake metrics, or unverified statistics.\n- Also describe a suitable, realistic image for the post in \"image description\".",
         "hasOutputParser": true,
         "batching": {}
       },
@@ -209,7 +219,7 @@
     },
     {
       "parameters": {
-        "jsCode": "const trigger = $('Generation Webhook Trigger').item.json.body;\nconst normalizedPost = $('Validate & Normalize Draft').item.json.normalizedPost;\nconst payloadObj = {\n  event: 'generation.completed',\n  jobId: trigger.jobId,\n  correlationId: trigger.correlationId,\n  post: normalizedPost,\n  images: [\n    { variationIndex: 1, storageKey: trigger.uploadTargets[0].storageKey, status: 'READY' }\n  ]\n};\nconst rawBody = JSON.stringify(payloadObj);\nconst timestamp = String(Date.now());\nconst nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;\nreturn [{ json: { callbackUrl: trigger.callbackUrl, jobId: trigger.jobId, rawBody, timestamp, nonce, canonicalString: `${timestamp}.${nonce}.${rawBody}` } }];"
+        "jsCode": "const crypto = require('crypto');\nconst input = $('Validate & Normalize Input').item.json;\nconst normalizedPost = $('Validate & Normalize Draft').item.json.normalizedPost;\nconst payloadObj = {\n  event: 'generation.completed',\n  jobId: input.jobId,\n  correlationId: input.correlationId,\n  post: normalizedPost,\n  images: [\n    { variationIndex: 1, storageKey: input.uploadTarget.storageKey, status: 'READY' }\n  ]\n};\nconst rawBody = JSON.stringify(payloadObj);\nconst timestamp = String(Date.now());\nconst nonce = crypto.randomUUID();\nreturn [{ json: { callbackUrl: input.callbackUrl, jobId: input.jobId, rawBody, timestamp, nonce, canonicalString: `${timestamp}.${nonce}.${rawBody}` } }];"
       },
       "id": "m3-prepare-callback",
       "name": "Prepare Metadata Callback",
@@ -264,6 +274,9 @@
   ],
   "connections": {
     "Generation Webhook Trigger": {
+      "main": [[{ "node": "Validate & Normalize Input", "type": "main", "index": 0 }]]
+    },
+    "Validate & Normalize Input": {
       "main": [[{ "node": "Content creator", "type": "main", "index": 0 }]]
     },
     "OpenAI Chat Model1": {
