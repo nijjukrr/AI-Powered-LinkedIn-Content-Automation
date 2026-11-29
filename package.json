@@ -10,6 +10,7 @@
     "build:web": "npm run build --workspace @linkedin-studio/web",
     "db:generate": "npm run prisma:generate --workspace @linkedin-studio/api",
     "db:migrate": "npm run prisma:migrate --workspace @linkedin-studio/api",
+    "db:deploy": "npm run prisma:deploy --workspace @linkedin-studio/api",
     "db:push": "npm run prisma:push --workspace @linkedin-studio/api"
   },
   "engines": {

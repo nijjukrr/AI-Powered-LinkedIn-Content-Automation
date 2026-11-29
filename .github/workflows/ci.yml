@@ -51,8 +51,8 @@ jobs:
       - name: Generate Prisma client
         run: npm run db:generate
 
-      - name: Apply Prisma schema to CI database
-        run: npm run db:push
+      - name: Deploy Prisma migrations to CI PostgreSQL database
+        run: npm run db:deploy
 
       - name: Build API
         run: npm run build:api

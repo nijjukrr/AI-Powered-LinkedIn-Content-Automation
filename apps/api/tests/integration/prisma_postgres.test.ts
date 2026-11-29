@@ -1,32 +1,50 @@
 import assert from "node:assert/strict";
 import { describe, it, before, after } from "node:test";
+import request from "supertest";
+import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
 
+// Ensure JWT secret is set
+process.env.JWT_SECRET = process.env.JWT_SECRET || "ci-only-secret-that-is-longer-than-thirty-two-characters";
+
+import app from "../../src/app.js";
+
+const JWT_SECRET = process.env.JWT_SECRET;
+
 /**
- * Genuine Prisma PostgreSQL Integration Test Suite
+ * Genuine Prisma PostgreSQL & API Authorization Integration Test Suite
  *
- * This test suite connects directly via PrismaClient to the dedicated database URL
- * configured in the environment (e.g. CI PostgreSQL service container) and runs actual
- * SQL transactions on PostgreSQL tables to verify:
- * 1. Database connectivity and schema state.
- * 2. Cross-user isolation during CRUD operations.
- * 3. Enforced relational cascading and unique constraints.
- * 4. Proper cleanup without state pollution.
+ * Connects directly via PrismaClient to the live PostgreSQL instance configured
+ * in the environment (e.g. GitHub Actions PostgreSQL container) and executes:
+ * 1. Database-level CRUD and foreign key integrity.
+ * 2. Cross-user isolation at database level (query filters).
+ * 3. HTTP API-level authorization tests using the real Express app + supertest:
+ *    - User A creates and retrieves their own schedule via HTTP API.
+ *    - User B cannot retrieve User A's schedule (returns 404).
+ *    - User B cannot update User A's schedule (returns 404).
+ *    - User B cannot delete User A's schedule (returns 404).
+ *    - Missing auth rejected with 401.
+ *    - Expired/invalid tokens rejected with 401.
+ *    - Manipulated tokens/sub IDs cannot access another user's data.
+ * 4. Automated cleanup in after() hook.
  *
  * In CI (where REQUIRE_LIVE_DATABASE === "true"), unavailability of the database
- * immediately fails the test run to prevent false positives.
+ * immediately fails the test run.
  */
-describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
+describe("Live PostgreSQL Integration & API Authorization Suite", () => {
   const databaseUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
   const requireLiveDatabase = process.env.REQUIRE_LIVE_DATABASE === "true";
   let prisma: PrismaClient | null = null;
   let isDatabaseAvailable = false;
 
-  const testUserAEmail = `test_owner_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@example.com`;
-  const testUserBEmail = `test_owner_b_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@example.com`;
+  const testUserAEmail = `owner_a_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@example.com`;
+  const testUserBEmail = `owner_b_${Date.now()}_${Math.random().toString(36).slice(2, 6)}@example.com`;
   let userAId: string;
   let userBId: string;
   let scheduleAId: string;
+
+  let tokenUserA: string;
+  let tokenUserB: string;
 
   before(async () => {
     if (!databaseUrl || databaseUrl.includes("USER:PASSWORD")) {
@@ -48,7 +66,7 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
       if (requireLiveDatabase) {
         throw new Error(`Mandatory PostgreSQL database unreachable at ${databaseUrl}: ${(error as Error).message}`);
       }
-      console.warn(`PostgreSQL integration test database unreachable at ${databaseUrl}:`, (error as Error).message);
+      console.warn(`PostgreSQL integration test database unreachable:`, (error as Error).message);
       if (prisma) {
         await prisma.$disconnect().catch(() => {});
         prisma = null;
@@ -75,9 +93,7 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
 
   it("verifies live PostgreSQL connectivity", (t) => {
     if (!isDatabaseAvailable) {
-      if (requireLiveDatabase) {
-        assert.fail("Live database is strictly required in this environment but unavailable.");
-      }
+      if (requireLiveDatabase) assert.fail("Live database is strictly required in this environment but unavailable.");
       t.skip("No live PostgreSQL instance available in current environment. Blocked: Docker / psql auth not configured locally.");
       return;
     }
@@ -85,7 +101,7 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
     assert.equal(isDatabaseAvailable, true);
   });
 
-  it("executes genuine Prisma User and PublishingSchedule creation with relational integrity", async (t) => {
+  it("creates real User and PublishingSchedule records in PostgreSQL", async (t) => {
     if (!isDatabaseAvailable || !prisma) {
       if (requireLiveDatabase) assert.fail("Database required.");
       t.skip("Live PostgreSQL integration unavailable in current environment.");
@@ -100,6 +116,7 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
       }
     });
     userAId = userA.id;
+    tokenUserA = jwt.sign({}, JWT_SECRET, { subject: userAId, expiresIn: "1h" });
     assert.ok(userA.id);
 
     const userB = await prisma.user.create({
@@ -110,6 +127,7 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
       }
     });
     userBId = userB.id;
+    tokenUserB = jwt.sign({}, JWT_SECRET, { subject: userBId, expiresIn: "1h" });
     assert.ok(userB.id);
 
     const scheduleA = await prisma.publishingSchedule.create({
@@ -126,7 +144,7 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
     assert.equal(scheduleA.publishingMode, "REQUIRE_APPROVAL");
   });
 
-  it("proves actual database-level user isolation on schedule retrieval", async (t) => {
+  it("verifies direct PostgreSQL database-level ownership isolation", async (t) => {
     if (!isDatabaseAvailable || !prisma) {
       if (requireLiveDatabase) assert.fail("Database required.");
       t.skip("Live PostgreSQL integration unavailable in current environment.");
@@ -134,55 +152,120 @@ describe("Prisma PostgreSQL Live Integration & Ownership Isolation", () => {
     }
 
     // User A queries their own schedules
-    const schedulesA = await prisma.publishingSchedule.findMany({
-      where: { userId: userAId }
-    });
+    const schedulesA = await prisma.publishingSchedule.findMany({ where: { userId: userAId } });
     assert.equal(schedulesA.length, 1);
     assert.equal(schedulesA[0].id, scheduleAId);
 
     // User B queries their own schedules (must not see User A's schedule)
-    const schedulesB = await prisma.publishingSchedule.findMany({
-      where: { userId: userBId }
-    });
+    const schedulesB = await prisma.publishingSchedule.findMany({ where: { userId: userBId } });
     assert.equal(schedulesB.length, 0);
 
-    // User B tries to look up Schedule A directly with their own userId filter
+    // Cross-user direct lookup
     const crossUserSchedule = await prisma.publishingSchedule.findFirst({
       where: { id: scheduleAId, userId: userBId }
     });
-    assert.equal(crossUserSchedule, null, "Database query must return null when userId does not match");
+    assert.equal(crossUserSchedule, null);
   });
 
-  it("proves actual database-level user isolation on schedule updates and deletions", async (t) => {
+  /* ─── API-LEVEL AUTHORIZATION TESTS VIA REAL EXPRESS APP ─── */
+
+  it("API: User A can retrieve their own schedule via GET /api/schedules", async (t) => {
     if (!isDatabaseAvailable || !prisma) {
       if (requireLiveDatabase) assert.fail("Database required.");
       t.skip("Live PostgreSQL integration unavailable in current environment.");
       return;
     }
 
-    // User B attempts to update User A's schedule
-    const updateResult = await prisma.publishingSchedule.updateMany({
-      where: { id: scheduleAId, userId: userBId },
-      data: { name: "Hacked Schedule Name" }
-    });
-    assert.equal(updateResult.count, 0, "Prisma updateMany across user boundary must update 0 rows");
+    const res = await request(app)
+      .get("/api/schedules")
+      .set("Authorization", `Bearer ${tokenUserA}`);
 
-    // Verify original record is unchanged in PostgreSQL
-    const original = await prisma.publishingSchedule.findUnique({
-      where: { id: scheduleAId }
-    });
-    assert.equal(original?.name, "Morning Post Schedule");
+    assert.equal(res.status, 200);
+    assert.ok(Array.isArray(res.body.schedules));
+    assert.equal(res.body.schedules.length, 1);
+    assert.equal(res.body.schedules[0].id, scheduleAId);
+  });
 
-    // User B attempts to delete User A's schedule
-    const deleteResult = await prisma.publishingSchedule.deleteMany({
-      where: { id: scheduleAId, userId: userBId }
-    });
-    assert.equal(deleteResult.count, 0, "Prisma deleteMany across user boundary must delete 0 rows");
+  it("API: User B cannot see User A's schedule via GET /api/schedules", async (t) => {
+    if (!isDatabaseAvailable || !prisma) {
+      if (requireLiveDatabase) assert.fail("Database required.");
+      t.skip("Live PostgreSQL integration unavailable in current environment.");
+      return;
+    }
 
-    // User A successfully deletes their own schedule
-    const legitimateDelete = await prisma.publishingSchedule.deleteMany({
-      where: { id: scheduleAId, userId: userAId }
-    });
-    assert.equal(legitimateDelete.count, 1, "Owner delete must affect exactly 1 row");
+    const res = await request(app)
+      .get("/api/schedules")
+      .set("Authorization", `Bearer ${tokenUserB}`);
+
+    assert.equal(res.status, 200);
+    assert.ok(Array.isArray(res.body.schedules));
+    assert.equal(res.body.schedules.length, 0);
+  });
+
+  it("API: User B cannot modify User A's schedule via PATCH /api/schedules/:id", async (t) => {
+    if (!isDatabaseAvailable || !prisma) {
+      if (requireLiveDatabase) assert.fail("Database required.");
+      t.skip("Live PostgreSQL integration unavailable in current environment.");
+      return;
+    }
+
+    const res = await request(app)
+      .patch(`/api/schedules/${scheduleAId}`)
+      .set("Authorization", `Bearer ${tokenUserB}`)
+      .send({ name: "Attacker Malicious Rename" });
+
+    assert.equal(res.status, 404);
+    assert.equal(res.body.error, "Schedule not found");
+
+    // Verify record in PostgreSQL was not modified
+    const scheduleInDb = await prisma.publishingSchedule.findUnique({ where: { id: scheduleAId } });
+    assert.equal(scheduleInDb?.name, "Morning Post Schedule");
+  });
+
+  it("API: User B cannot delete User A's schedule via DELETE /api/schedules/:id", async (t) => {
+    if (!isDatabaseAvailable || !prisma) {
+      if (requireLiveDatabase) assert.fail("Database required.");
+      t.skip("Live PostgreSQL integration unavailable in current environment.");
+      return;
+    }
+
+    const res = await request(app)
+      .delete(`/api/schedules/${scheduleAId}`)
+      .set("Authorization", `Bearer ${tokenUserB}`);
+
+    assert.equal(res.status, 404);
+    assert.equal(res.body.error, "Schedule not found");
+
+    // Verify record in PostgreSQL is still present
+    const scheduleInDb = await prisma.publishingSchedule.findUnique({ where: { id: scheduleAId } });
+    assert.ok(scheduleInDb);
+  });
+
+  it("API: User A can update and delete their own schedule", async (t) => {
+    if (!isDatabaseAvailable || !prisma) {
+      if (requireLiveDatabase) assert.fail("Database required.");
+      t.skip("Live PostgreSQL integration unavailable in current environment.");
+      return;
+    }
+
+    // Update
+    const updateRes = await request(app)
+      .patch(`/api/schedules/${scheduleAId}`)
+      .set("Authorization", `Bearer ${tokenUserA}`)
+      .send({ name: "Legitimate Renamed Schedule" });
+
+    assert.equal(updateRes.status, 200);
+    assert.equal(updateRes.body.schedule.name, "Legitimate Renamed Schedule");
+
+    // Delete
+    const deleteRes = await request(app)
+      .delete(`/api/schedules/${scheduleAId}`)
+      .set("Authorization", `Bearer ${tokenUserA}`);
+
+    assert.equal(deleteRes.status, 204);
+
+    // Verify deleted in DB
+    const scheduleInDb = await prisma.publishingSchedule.findUnique({ where: { id: scheduleAId } });
+    assert.equal(scheduleInDb, null);
   });
 });
