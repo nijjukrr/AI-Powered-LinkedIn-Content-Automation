@@ -127,11 +127,81 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
     const prompts = buildGenerationPrompts({ topic: "Structured AI" });
     const res = await adapter.generatePost("sk-test-valid-key-1234", prompts);
     assert.equal(capturedUrl, "https://api.openai.com/v1/chat/completions");
-    assert.equal(capturedBody.model, "gpt-5-mini");
-    assert.equal(capturedBody.max_completion_tokens, 1200);
+    assert.equal(capturedBody.model, "gpt-6.1-terra");
+    assert.equal(capturedBody.max_completion_tokens, 2048);
     assert.equal(capturedBody.max_tokens, undefined);
+    assert.deepEqual(capturedBody.reasoning, { effort: "low" });
+    assert.equal(capturedBody.response_format?.type, "json_schema");
+    assert.equal(capturedBody.response_format?.json_schema?.strict, true);
+    assert.equal(capturedBody.response_format?.json_schema?.name, "linkedin_post_generation");
     assert.equal(res.post.title, "Structured AI Workflows");
     assert.equal(res.tokensUsed, 240);
+  });
+
+  it("OpenAiTextAdapter supports OPENAI_TEXT_MODEL and GEMINI_IMAGE_MODEL env overrides and handles refusal", async () => {
+    const prevOpenAi = process.env.OPENAI_TEXT_MODEL;
+    const prevGemini = process.env.GEMINI_IMAGE_MODEL;
+    process.env.OPENAI_TEXT_MODEL = "gpt-6.1-terra-custom";
+    process.env.GEMINI_IMAGE_MODEL = "gemini-3.1-flash-image-custom";
+    try {
+      let openAiModel = "";
+      const openAiAdapter = new OpenAiTextAdapter({
+        maxRetries: 0,
+        fetchFn: async (_url, init) => {
+          openAiModel = JSON.parse(String(init?.body ?? "{}")).model;
+          return new Response(
+            JSON.stringify({
+              choices: [{ message: { refusal: "Policy refusal triggered" } }]
+            }),
+            { status: 200 }
+          );
+        }
+      });
+      const prompts = buildGenerationPrompts({ topic: "Env override" });
+      await assert.rejects(() => openAiAdapter.generatePost("sk-valid-key-1234", prompts), (e: any) => {
+        assert.ok(e instanceof AiProviderError && e.status === 422);
+        assert.match(e.message, /refused/i);
+        return true;
+      });
+      assert.equal(openAiModel, "gpt-6.1-terra-custom");
+
+      let geminiUrl = "";
+      const geminiAdapter = new GeminiImageAdapter({
+        maxRetries: 0,
+        fetchFn: async (url) => {
+          geminiUrl = url;
+          return new Response(
+            JSON.stringify({
+              candidates: [
+                {
+                  content: {
+                    parts: [
+                      {
+                        inlineData: {
+                          mimeType: "image/png",
+                          data: Buffer.from(
+                            "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+                            "hex"
+                          ).toString("base64")
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            }),
+            { status: 200 }
+          );
+        }
+      });
+      await geminiAdapter.generateImage("AIza-valid-test-key-1234", "Test prompt", 1);
+      assert.ok(geminiUrl.includes("gemini-3.1-flash-image-custom:generateContent"));
+    } finally {
+      if (prevOpenAi === undefined) delete process.env.OPENAI_TEXT_MODEL;
+      else process.env.OPENAI_TEXT_MODEL = prevOpenAi;
+      if (prevGemini === undefined) delete process.env.GEMINI_IMAGE_MODEL;
+      else process.env.GEMINI_IMAGE_MODEL = prevGemini;
+    }
   });
 
   it("OpenAiTextAdapter handles 401 expired key, 429 rate limit, timeout, and empty output", async () => {

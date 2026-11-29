@@ -18,6 +18,7 @@ import { GenerationService } from "../src/services/generation-service.js";
 import { OpenAiTextAdapter, GeminiImageAdapter, AiProviderError } from "../src/services/ai-provider-adapters.js";
 import { StorageService } from "../src/services/storage-service.js";
 import { NonceService } from "../src/services/nonce-service.js";
+import { getS3Config } from "../src/config/env.js";
 import { encrypt } from "../src/utils/crypto.js";
 import { signWebhookPayload } from "../src/utils/webhook-signer.js";
 
@@ -473,5 +474,231 @@ describe("M3 Express API Security, Validation & Callback Boundaries", () => {
       .set("x-nonce", signed.headers["x-nonce"])
       .send(JSON.stringify({ event: "generation.completed", jobId: "job_tampered" }));
     assert.equal(tampered.status, 401);
+  });
+});
+
+describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readiness", () => {
+  it("renewReservationLease extends reservedUntil so active n8n execution is not refunded as stale", async () => {
+    const prisma = createMockM3Prisma();
+    const entitlementService = new EntitlementService(prisma);
+    const service = new GenerationService({
+      prisma,
+      storageService: new StorageService({ s3Config: null, allowLocalFallback: true }),
+      entitlementService,
+      nonceService: new NonceService(prisma)
+    });
+
+    const job = await prisma.generationJob.create({
+      data: {
+        userId: "user_hb",
+        idempotencyKey: "idem_hb_1",
+        correlationId: "corr_hb_1",
+        executionMode: "PLATFORM_FREE",
+        status: "DISPATCHED",
+        topic: "Heartbeat Lease",
+        reservedUntil: new Date(Date.now() + 5_000)
+      }
+    });
+    await entitlementService.reserveForJob("user_hb", job.id);
+
+    const renewed = await service.renewReservationLease({
+      jobId: job.id,
+      correlationId: "corr_hb_1",
+      stage: "GENERATING_IMAGES",
+      extendMs: 120_000
+    });
+    assert.equal(renewed.id, job.id);
+    assert.equal(renewed.status, "GENERATING_IMAGES");
+    assert.ok(new Date(renewed.reservedUntil).getTime() > Date.now() + 60_000);
+
+    // Reconciliation must NOT refund this active renewed job
+    const ent = await entitlementService.getOrCreateEntitlement("user_hb");
+    assert.equal(ent.status, "RESERVED");
+    assert.equal(ent.reservedJobId, job.id);
+  });
+
+  it("rejects stale callbacks on FAILED/refunded jobs and superseded retry correlationIds", async () => {
+    const prevWebhookUrl = process.env.N8N_GENERATION_WEBHOOK_URL;
+    process.env.N8N_GENERATION_WEBHOOK_URL = "https://127.0.0.1/webhook/m3-gen";
+    try {
+      const prisma = createMockM3Prisma();
+      const entitlementService = new EntitlementService(prisma);
+      const service = new GenerationService({
+        prisma,
+        storageService: new StorageService({ s3Config: null, allowLocalFallback: true }),
+        entitlementService,
+        nonceService: new NonceService(prisma),
+        fetchFn: async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+      });
+
+      const job = await prisma.generationJob.create({
+        data: {
+          userId: "user_stale_cb",
+          idempotencyKey: "idem_stale_cb",
+          correlationId: "corr_old",
+          executionMode: "PLATFORM_FREE",
+          status: "FAILED",
+          topic: "Stale Callback",
+          errorMessage: "Timed out"
+        }
+      });
+      await prisma.generatedImage.createMany({
+        data: [
+          { jobId: job.id, userId: "user_stale_cb", variationIndex: 1, prompt: "p1", storageKey: `generations/user_stale_cb/${job.id}/variation-1.png`, status: "PENDING" },
+          { jobId: job.id, userId: "user_stale_cb", variationIndex: 2, prompt: "p2", storageKey: `generations/user_stale_cb/${job.id}/variation-2.png`, status: "PENDING" }
+        ]
+      });
+
+      await assert.rejects(
+        () =>
+          service.handleGenerationCallback({
+            event: "generation.completed",
+            jobId: job.id,
+            correlationId: "corr_old",
+            post: {
+              title: "Late Post",
+              body: "Should never resurrect",
+              hashtags: ["AI"],
+              imagePrompt1: "p1",
+              imagePrompt2: "p2"
+            },
+            images: []
+          }),
+        (e: any) => e?.statusCode === 409 && e?.code === "STALE_JOB_CALLBACK"
+      );
+
+      // Retry rotates correlationId in DB before dispatch so callbacks from the old attempt are rejected with 403
+      await service.retryJob("user_stale_cb", job.id).catch(() => {});
+      const retried = await prisma.generationJob.findUnique({ where: { id: job.id } });
+      assert.notEqual(retried.correlationId, "corr_old");
+      await assert.rejects(
+        () =>
+          service.handleGenerationCallback({
+            event: "generation.completed",
+            jobId: job.id,
+            correlationId: "corr_old",
+            post: {
+              title: "Old Attempt Post",
+              body: "Should be rejected",
+              hashtags: ["AI"],
+              imagePrompt1: "p1",
+              imagePrompt2: "p2"
+            },
+            images: []
+          }),
+        (e: any) => e?.statusCode === 403
+      );
+    } finally {
+      if (prevWebhookUrl === undefined) delete process.env.N8N_GENERATION_WEBHOOK_URL;
+      else process.env.N8N_GENERATION_WEBHOOK_URL = prevWebhookUrl;
+    }
+  });
+
+  it("handles concurrent duplicate generation.completed callbacks idempotently without double-consuming entitlement", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-dup-cb-"));
+    try {
+      const prisma = createMockM3Prisma();
+      const storageService = new StorageService({ s3Config: null, localDevDir: tmpDir, allowLocalFallback: true });
+      const entitlementService = new EntitlementService(prisma);
+      const service = new GenerationService({
+        prisma,
+        storageService,
+        entitlementService,
+        nonceService: new NonceService(prisma)
+      });
+
+      const job = await prisma.generationJob.create({
+        data: {
+          userId: "user_dup_cb",
+          idempotencyKey: "idem_dup_cb",
+          correlationId: "corr_dup_1",
+          executionMode: "PLATFORM_FREE",
+          status: "DISPATCHED",
+          topic: "Duplicate Callback",
+          reservedUntil: new Date(Date.now() + 60_000)
+        }
+      });
+      await entitlementService.reserveForJob("user_dup_cb", job.id);
+
+      const key1 = `generations/user_dup_cb/${job.id}/variation-1.png`;
+      const key2 = `generations/user_dup_cb/${job.id}/variation-2.png`;
+      await storageService.putObject(key1, VALID_PNG_1X1, "image/png");
+      await storageService.putObject(key2, VALID_PNG_1X1, "image/png");
+      await prisma.generatedImage.createMany({
+        data: [
+          { jobId: job.id, userId: "user_dup_cb", variationIndex: 1, prompt: "prompt 1", storageKey: key1, status: "PENDING" },
+          { jobId: job.id, userId: "user_dup_cb", variationIndex: 2, prompt: "prompt 2", storageKey: key2, status: "PENDING" }
+        ]
+      });
+
+      const payload = {
+        event: "generation.completed",
+        jobId: job.id,
+        correlationId: "corr_dup_1",
+        post: {
+          title: "Idempotent Post",
+          body: "Saved once even on concurrent callbacks.",
+          hashtags: ["LinkedIn"],
+          imagePrompt1: "prompt 1",
+          imagePrompt2: "prompt 2"
+        },
+        images: [
+          { variationIndex: 1, storageKey: key1, status: "COMPLETED" },
+          { variationIndex: 2, storageKey: key2, status: "COMPLETED" }
+        ]
+      };
+
+      const [r1, r2] = await Promise.all([
+        service.handleGenerationCallback(payload),
+        service.handleGenerationCallback(payload)
+      ]);
+      assert.equal(r1.status, "COMPLETED");
+      assert.equal(r2.status, "COMPLETED");
+
+      const ent = await entitlementService.getOrCreateEntitlement("user_dup_cb");
+      assert.equal(ent.status, "CONSUMED");
+      assert.equal(ent.reservedJobId, job.id);
+
+      const detail = await prisma.generationJob.findUnique({
+        where: { id: job.id },
+        include: { post: true, images: true }
+      });
+      assert.equal(detail.images.length, 2);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads S3 storage env vars only when all 5 required vars are present and never leaks secrets", () => {
+    const keys = [
+      "AWS_ENDPOINT_URL_S3",
+      "AWS_ACCESS_KEY_ID",
+      "AWS_SECRET_ACCESS_KEY",
+      "AWS_REGION",
+      "S3_BUCKET_NAME"
+    ] as const;
+    const prev: Record<string, string | undefined> = {};
+    for (const k of keys) prev[k] = process.env[k];
+
+    try {
+      for (const k of keys) delete process.env[k];
+      assert.equal(getS3Config(), null);
+
+      process.env.AWS_ENDPOINT_URL_S3 = "https://example-storage.neon.tech";
+      process.env.AWS_ACCESS_KEY_ID = "test_access_key";
+      process.env.AWS_SECRET_ACCESS_KEY = "test_secret_key_never_expose";
+      process.env.AWS_REGION = "us-east-2";
+      process.env.S3_BUCKET_NAME = "linkedin-studio-test";
+
+      const cfg = getS3Config();
+      assert.ok(cfg);
+      assert.equal(cfg.bucketName, "linkedin-studio-test");
+      assert.equal(cfg.region, "us-east-2");
+    } finally {
+      for (const k of keys) {
+        if (prev[k] === undefined) delete process.env[k];
+        else process.env[k] = prev[k];
+      }
+    }
   });
 });

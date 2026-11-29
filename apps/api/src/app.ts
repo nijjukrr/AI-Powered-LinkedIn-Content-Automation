@@ -989,8 +989,36 @@ app.post("/api/webhooks/n8n/callback", async (req, res, next) => {
     return res.status(503).json({ error: "Replay validation failed due to database unavailability" });
   }
 
-  // 5. Handle M3 generation callback events if present
+  // 5. Handle M3 generation callback & heartbeat events if present
   const event = req.body?.event;
+  if (event === "generation.heartbeat" || event === "generation.progress") {
+    if (!jobId) {
+      return res.status(400).json({ error: "Missing jobId for generation heartbeat" });
+    }
+    try {
+      const updated = await generationService.renewReservationLease({
+        jobId: String(jobId),
+        correlationId: req.body?.correlationId ? String(req.body.correlationId) : undefined,
+        stage:
+          req.body?.stage === "GENERATING_TEXT" || req.body?.stage === "GENERATING_IMAGES"
+            ? req.body.stage
+            : undefined
+      });
+      return res.status(200).json({
+        accepted: true,
+        jobId: updated.id,
+        status: updated.status,
+        reservedUntil: updated.reservedUntil,
+        message: "Reservation lease renewed"
+      });
+    } catch (error: any) {
+      if (error instanceof GenerationError || error instanceof EntitlementError) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      return next(error);
+    }
+  }
+
   if (event === "generation.completed" || event === "generation.failed") {
     if (!jobId) {
       return res.status(400).json({ error: "Missing jobId for generation callback" });

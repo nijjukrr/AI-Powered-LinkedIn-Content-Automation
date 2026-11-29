@@ -183,6 +183,20 @@ export const getPublicApiBaseUrl = (): string => {
 };
 
 /**
+ * Returns the configured OpenAI text generation model ID for BYOK & usage tracking.
+ */
+export const getOpenAiTextModel = (): string => {
+  return process.env.OPENAI_TEXT_MODEL?.trim() || "gpt-6.1-terra";
+};
+
+/**
+ * Returns the configured Google Gemini image generation model ID for BYOK & usage tracking.
+ */
+export const getGeminiImageModel = (): string => {
+  return process.env.GEMINI_IMAGE_MODEL?.trim() || "gemini-3.1-flash-image";
+};
+
+/**
  * Retrieves the TinyFish API key from environment variables.
  * Fails closed if missing or empty.
  */

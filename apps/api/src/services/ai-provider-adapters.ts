@@ -1,3 +1,4 @@
+import { getOpenAiTextModel, getGeminiImageModel } from "../config/env.js";
 import { validateImageBuffer, type AllowedImageMimeType, type ValidatedImageMeta } from "./storage-service.js";
 import { validateGeneratedPostPayload, type BuiltGenerationPrompts, type ValidatedGeneratedPost } from "./prompt-builder.js";
 
@@ -73,6 +74,26 @@ async function fetchWithTimeoutAndRetry(
   }
 }
 
+export const LINKEDIN_POST_JSON_SCHEMA = {
+  name: "linkedin_post_generation",
+  strict: true,
+  schema: {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      body: { type: "string" },
+      hashtags: {
+        type: "array",
+        items: { type: "string" }
+      },
+      imagePrompt1: { type: "string" },
+      imagePrompt2: { type: "string" }
+    },
+    required: ["title", "body", "hashtags", "imagePrompt1", "imagePrompt2"],
+    additionalProperties: false
+  }
+} as const;
+
 export class OpenAiTextAdapter {
   private readonly baseUrl: string;
   private readonly model: string;
@@ -88,7 +109,7 @@ export class OpenAiTextAdapter {
     fetchFn?: FetchLike;
   }) {
     this.baseUrl = options?.baseUrl || "https://api.openai.com/v1/chat/completions";
-    this.model = options?.model || "gpt-5-mini";
+    this.model = options?.model || getOpenAiTextModel();
     this.timeoutMs = options?.timeoutMs ?? 25000;
     this.maxRetries = options?.maxRetries ?? 1;
     this.fetchFn = options?.fetchFn || fetch;
@@ -109,8 +130,12 @@ export class OpenAiTextAdapter {
         },
         body: JSON.stringify({
           model: this.model,
-          max_completion_tokens: 1200,
-          response_format: { type: "json_object" },
+          max_completion_tokens: 2048,
+          reasoning: { effort: "low" },
+          response_format: {
+            type: "json_schema",
+            json_schema: LINKEDIN_POST_JSON_SCHEMA
+          },
           messages: [
             { role: "system", content: prompts.systemPrompt },
             { role: "user", content: prompts.userPrompt }
@@ -134,7 +159,11 @@ export class OpenAiTextAdapter {
     }
 
     const data: any = await response.json();
-    const content = data?.choices?.[0]?.message?.content;
+    const message = data?.choices?.[0]?.message;
+    if (message?.refusal) {
+      throw new AiProviderError(`OpenAI refused generation request: ${String(message.refusal)}`, "OPENAI", 422, false);
+    }
+    const content = message?.content;
     if (!content || typeof content !== "string") {
       throw new AiProviderError("OpenAI returned an empty completion payload", "OPENAI", 502, true);
     }
@@ -164,7 +193,7 @@ export class GeminiImageAdapter {
     maxRetries?: number;
     fetchFn?: FetchLike;
   }) {
-    this.model = options?.model || "gemini-3.1-flash-image";
+    this.model = options?.model || getGeminiImageModel();
     this.baseUrl =
       options?.baseUrl ||
       `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent`;

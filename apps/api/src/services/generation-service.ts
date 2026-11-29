@@ -3,7 +3,7 @@ import type { PrismaClient, AiProvider, ExecutionMode, GenerationJobStatus } fro
 import { decrypt } from "../utils/crypto.js";
 import { signWebhookPayload } from "../utils/webhook-signer.js";
 import { safeFetch, validateOutboundUrl, SSRFProtectionError } from "../utils/ssrf.js";
-import { getGenerationWebhookConfig, getPublicApiBaseUrl, isProduction } from "../config/env.js";
+import { getGenerationWebhookConfig, getPublicApiBaseUrl, getOpenAiTextModel, getGeminiImageModel, isProduction } from "../config/env.js";
 import { NonceService } from "./nonce-service.js";
 import { EntitlementService, EntitlementError } from "./entitlement-service.js";
 import { buildGenerationPrompts, validateGeneratedPostPayload } from "./prompt-builder.js";
@@ -384,7 +384,7 @@ export class GenerationService {
             userId,
             jobId,
             provider: "OPENAI",
-            model: "gpt-5-mini",
+            model: getOpenAiTextModel(),
             operation: "TEXT",
             executionMode: "BYOK",
             status: "FAILED"
@@ -469,7 +469,7 @@ export class GenerationService {
             userId,
             jobId,
             provider: "GEMINI",
-            model: "gemini-3.1-flash-image",
+            model: getGeminiImageModel(),
             operation: "IMAGE",
             executionMode: "BYOK",
             status: "FAILED"
@@ -500,6 +500,44 @@ export class GenerationService {
   }
 
   /**
+   * Renews an active job's reservation lease via authenticated n8n heartbeat/progress callback.
+   * Prevents active long-running n8n executions from being refunded while still in progress.
+   */
+  async renewReservationLease(payload: {
+    jobId: string;
+    correlationId?: string;
+    stage?: "GENERATING_TEXT" | "GENERATING_IMAGES";
+    extendMs?: number;
+  }) {
+    const job = await this.prisma.generationJob.findUnique({ where: { id: payload.jobId } });
+    if (!job) {
+      throw new GenerationError("Generation job not found", 404);
+    }
+    if (payload.correlationId && payload.correlationId !== job.correlationId) {
+      throw new GenerationError("Correlation ID mismatch", 403);
+    }
+    if (["COMPLETED", "FAILED", "PARTIAL_FAILED"].includes(job.status)) {
+      throw new GenerationError(`Cannot renew lease for terminal/paused job (${job.status})`, 409, "STALE_JOB_HEARTBEAT");
+    }
+
+    if (job.executionMode === "PLATFORM_FREE") {
+      const ent = await this.prisma.freeGenerationEntitlement.findUnique({ where: { userId: job.userId } });
+      if (!ent || ent.status !== "RESERVED" || ent.reservedJobId !== job.id) {
+        throw new GenerationError("Entitlement is not reserved for this job", 409, "STALE_ENTITLEMENT_HEARTBEAT");
+      }
+    }
+
+    const nextLease = new Date(Date.now() + (payload.extendMs ?? 5 * 60 * 1000));
+    return this.prisma.generationJob.update({
+      where: { id: job.id },
+      data: {
+        reservedUntil: nextLease,
+        ...(payload.stage ? { status: payload.stage } : {})
+      }
+    });
+  }
+
+  /**
    * Processes verified n8n callback results for PLATFORM_FREE generation jobs.
    */
   async handleGenerationCallback(payload: {
@@ -523,6 +561,16 @@ export class GenerationService {
     // Idempotent guard: prevent duplicate image verification or duplicate consumption on already-completed job
     if (job.status === "COMPLETED") {
       return job;
+    }
+    // Stale callback guard: never revive a FAILED, refunded, or abandoned job
+    if (job.status === "FAILED") {
+      throw new GenerationError("Cannot apply callback to a FAILED or refunded generation job", 409, "STALE_JOB_CALLBACK");
+    }
+    if (job.executionMode === "PLATFORM_FREE") {
+      const ent = await this.prisma.freeGenerationEntitlement.findUnique({ where: { userId: job.userId } });
+      if (!ent || ent.status !== "RESERVED" || ent.reservedJobId !== job.id) {
+        throw new GenerationError("Entitlement reservation is no longer active for this job", 409, "STALE_ENTITLEMENT_CALLBACK");
+      }
     }
 
     if (payload.event === "generation.failed") {
@@ -623,7 +671,7 @@ export class GenerationService {
             userId: job.userId,
             jobId: job.id,
             provider: "GEMINI",
-            model: "gemini-3.1-flash-image",
+            model: getGeminiImageModel(),
             operation: "IMAGE",
             executionMode: job.executionMode,
             status: "COMPLETED"
@@ -639,22 +687,35 @@ export class GenerationService {
     }
 
     const finalStatus: GenerationJobStatus = readyCount === 2 ? "COMPLETED" : "PARTIAL_FAILED";
-    const updatedJob = await this.prisma.generationJob.update({
-      where: { id: job.id },
-      data: {
-        status: finalStatus,
-        errorMessage:
-          finalStatus === "COMPLETED"
-            ? null
-            : `${2 - readyCount} of 2 image variations failed verification`,
-        completedAt: finalStatus === "COMPLETED" ? new Date() : null
-      },
-      include: { post: true, images: { orderBy: { variationIndex: "asc" } } }
-    });
+    const updatedJob = await this.prisma.$transaction(async (tx) => {
+      const nextJob = await tx.generationJob.update({
+        where: { id: job.id },
+        data: {
+          status: finalStatus,
+          errorMessage:
+            finalStatus === "COMPLETED"
+              ? null
+              : `${2 - readyCount} of 2 image variations failed verification`,
+          completedAt: finalStatus === "COMPLETED" ? new Date() : null
+        },
+        include: { post: true, images: { orderBy: { variationIndex: "asc" } } }
+      });
 
-    if (finalStatus === "COMPLETED" && job.executionMode === "PLATFORM_FREE") {
-      await this.entitlement.consumeForJob(job.userId, job.id);
-    }
+      if (finalStatus === "COMPLETED" && job.executionMode === "PLATFORM_FREE") {
+        const consumed = await tx.freeGenerationEntitlement.updateMany({
+          where: { userId: job.userId, status: "RESERVED", reservedJobId: job.id },
+          data: { status: "CONSUMED", consumedAt: new Date(), lastFailureReason: null }
+        });
+        if (consumed.count === 0) {
+          const curEnt = await tx.freeGenerationEntitlement.findUnique({ where: { userId: job.userId } });
+          if (!(curEnt?.status === "CONSUMED" && curEnt.reservedJobId === job.id)) {
+            throw new EntitlementError("Cannot consume entitlement: reservation lost", "INVALID_TRANSITION", 409);
+          }
+        }
+      }
+
+      return nextJob;
+    });
 
     return updatedJob;
   }
@@ -681,9 +742,19 @@ export class GenerationService {
       throw new GenerationError(`Maximum retry limit (${job.maxRetries}) reached for this job`, 409);
     }
 
+    const nextCorrelationId =
+      job.executionMode === "PLATFORM_FREE" ? crypto.randomUUID() : job.correlationId;
+
     await this.prisma.generationJob.update({
       where: { id: job.id },
-      data: { retryCount: { increment: 1 }, errorMessage: null }
+      data: {
+        retryCount: { increment: 1 },
+        errorMessage: null,
+        correlationId: nextCorrelationId,
+        ...(job.executionMode === "PLATFORM_FREE"
+          ? { reservedUntil: new Date(Date.now() + 10 * 60 * 1000) }
+          : {})
+      }
     });
 
     const prompts = buildGenerationPrompts({
@@ -729,7 +800,7 @@ export class GenerationService {
 
       const img1 = job.images.find((i) => i.variationIndex === 1)!;
       const img2 = job.images.find((i) => i.variationIndex === 2)!;
-      await this.dispatchPlatformFreeJob(job.id, job.correlationId, prompts, img1.storageKey, img2.storageKey, webhookConfig);
+      await this.dispatchPlatformFreeJob(job.id, nextCorrelationId, prompts, img1.storageKey, img2.storageKey, webhookConfig);
     }
 
     return this.prisma.generationJob.findUniqueOrThrow({
