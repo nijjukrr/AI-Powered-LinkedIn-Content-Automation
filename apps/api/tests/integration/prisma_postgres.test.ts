@@ -116,6 +116,59 @@ describe("Live PostgreSQL Integration & API Authorization Suite", () => {
     assert.equal(isDatabaseAvailable, true);
   });
 
+  it("verifies all expected tables, indexes, enums, and foreign keys in PostgreSQL", async (t) => {
+    if (!isDatabaseAvailable || !prisma) {
+      if (requireLiveDatabase) assert.fail("Database required.");
+      t.skip("Live PostgreSQL integration unavailable in current environment.");
+      return;
+    }
+
+    // Verify all tables created by migrations
+    const tables: Array<{ table_name: string }> = await prisma.$queryRaw`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
+    `;
+    const tableNames = tables.map(r => r.table_name);
+    assert.ok(tableNames.includes("User"), "User table must exist in public schema");
+    assert.ok(tableNames.includes("Post"), "Post table must exist in public schema");
+    assert.ok(tableNames.includes("PublishingSchedule"), "PublishingSchedule table must exist in public schema");
+    assert.ok(tableNames.includes("AutomationExecution"), "AutomationExecution table must exist in public schema");
+    assert.ok(tableNames.includes("_prisma_migrations"), "_prisma_migrations tracking table must exist");
+
+    // Verify enums
+    const enums: Array<{ typname: string }> = await prisma.$queryRaw`
+      SELECT typname FROM pg_type WHERE typname IN ('PostStatus', 'PublishingMode')
+    `;
+    const enumNames = enums.map(r => r.typname);
+    assert.ok(enumNames.includes("PostStatus"), "PostStatus enum must exist in database");
+    assert.ok(enumNames.includes("PublishingMode"), "PublishingMode enum must exist in database");
+
+    // Verify indexes
+    const indexes: Array<{ indexname: string }> = await prisma.$queryRaw`
+      SELECT indexname FROM pg_indexes WHERE schemaname = 'public'
+    `;
+    const indexNames = indexes.map(r => r.indexname);
+    assert.ok(indexNames.includes("User_email_key"), "User_email_key index must exist");
+    assert.ok(indexNames.includes("Post_userId_status_idx"), "Post_userId_status_idx index must exist");
+    assert.ok(indexNames.includes("Post_scheduledAt_idx"), "Post_scheduledAt_idx index must exist");
+    assert.ok(indexNames.includes("PublishingSchedule_userId_enabled_idx"), "PublishingSchedule_userId_enabled_idx index must exist");
+
+    // Verify foreign keys
+    const fks: Array<{ table_name: string; column_name: string; foreign_table_name: string }> = await prisma.$queryRaw`
+      SELECT tc.table_name, kcu.column_name, ccu.table_name AS foreign_table_name
+      FROM information_schema.table_constraints AS tc
+      JOIN information_schema.key_column_usage AS kcu
+        ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+      JOIN information_schema.constraint_column_usage AS ccu
+        ON ccu.constraint_name = tc.constraint_name AND ccu.table_schema = tc.table_schema
+      WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
+    `;
+    const postUserFk = fks.find(f => f.table_name === "Post" && f.column_name === "userId" && f.foreign_table_name === "User");
+    const schedUserFk = fks.find(f => f.table_name === "PublishingSchedule" && f.column_name === "userId" && f.foreign_table_name === "User");
+    assert.ok(postUserFk, "Post.userId -> User foreign key must exist");
+    assert.ok(schedUserFk, "PublishingSchedule.userId -> User foreign key must exist");
+  });
+
   it("creates real User and PublishingSchedule records in PostgreSQL", async (t) => {
     if (!isDatabaseAvailable || !prisma) {
       if (requireLiveDatabase) assert.fail("Database required.");
