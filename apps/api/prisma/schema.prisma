@@ -255,7 +255,6 @@ model GeneratedPost {
   body            String        @db.Text
   hashtags        String[]      @default([])
   imagePrompt1    String?       @db.Text
-  imagePrompt2    String?       @db.Text
   selectedImageId String?
   isEdited        Boolean       @default(false)
   createdAt       DateTime      @default(now())

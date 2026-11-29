@@ -10,6 +10,7 @@ import {
   getGeminiImageModel,
   isPlatformFreeEnabled,
   getPlatformFreeDailyLimit,
+  getPlatformFreeMaxTotal,
   isEmailVerificationRequiredForFree,
   isProduction
 } from "../config/env.js";
@@ -193,6 +194,19 @@ export class GenerationService {
           );
         }
       }
+      const maxTotal = getPlatformFreeMaxTotal();
+      if (maxTotal !== null && typeof this.prisma.generationJob?.count === "function") {
+        const totalCount = await this.prisma.generationJob.count({
+          where: { executionMode: "PLATFORM_FREE" }
+        });
+        if (totalCount >= maxTotal) {
+          throw new GenerationError(
+            "Global platform free-generation capacity reached. Please use BYOK.",
+            429,
+            "PLATFORM_FREE_MAX_TOTAL_REACHED"
+          );
+        }
+      }
 
       try {
         webhookConfig = getGenerationWebhookConfig();
@@ -254,7 +268,6 @@ export class GenerationService {
     }
 
     const image1Key = this.storage.buildObjectKey(input.userId, job.id, 1, "image/png");
-    const image2Key = this.storage.buildObjectKey(input.userId, job.id, 2, "image/png");
 
     await this.prisma.generatedImage.createMany({
       data: [
@@ -263,14 +276,6 @@ export class GenerationService {
           userId: input.userId,
           variationIndex: 1,
           storageKey: image1Key,
-          mimeType: "image/png",
-          status: "PENDING"
-        },
-        {
-          jobId: job.id,
-          userId: input.userId,
-          variationIndex: 2,
-          storageKey: image2Key,
           mimeType: "image/png",
           status: "PENDING"
         }
@@ -295,7 +300,7 @@ export class GenerationService {
       }
 
       try {
-        await this.dispatchPlatformFreeJob(job.id, correlationId, prompts, image1Key, image2Key, webhookConfig!);
+        await this.dispatchPlatformFreeJob(job.id, correlationId, prompts, image1Key, webhookConfig!);
       } catch (err: any) {
         await this.entitlement.refundForJob(input.userId, job.id, err?.message || "Webhook dispatch failed").catch(() => {});
         await this.prisma.generationJob.update({
@@ -320,16 +325,10 @@ export class GenerationService {
     correlationId: string,
     prompts: { systemPrompt: string; userPrompt: string },
     image1Key: string,
-    image2Key: string,
     webhookConfig: { webhookUrl: string; webhookSecret: string }
   ) {
     const uploadUrl1 = await this.storage.createPresignedUploadUrl(
       image1Key,
-      "image/png",
-      PRESIGNED_URL_TTL_SECONDS
-    );
-    const uploadUrl2 = await this.storage.createPresignedUploadUrl(
-      image2Key,
       "image/png",
       PRESIGNED_URL_TTL_SECONDS
     );
@@ -342,8 +341,7 @@ export class GenerationService {
       callbackUrl: `${getPublicApiBaseUrl()}/api/webhooks/n8n/callback`,
       prompts,
       uploadTargets: [
-        { variationIndex: 1, storageKey: image1Key, uploadUrl: uploadUrl1, contentType: "image/png" },
-        { variationIndex: 2, storageKey: image2Key, uploadUrl: uploadUrl2, contentType: "image/png" }
+        { variationIndex: 1, storageKey: image1Key, uploadUrl: uploadUrl1, contentType: "image/png" }
       ],
       requestedAt: new Date().toISOString()
     });
@@ -408,8 +406,7 @@ export class GenerationService {
             title: textResult.post.title,
             body: textResult.post.body,
             hashtags: textResult.post.hashtags,
-            imagePrompt1: textResult.post.imagePrompt1,
-            imagePrompt2: textResult.post.imagePrompt2
+            imagePrompt1: textResult.post.imagePrompt1
           }
         });
         await this.prisma.generationUsage.create({
@@ -447,7 +444,7 @@ export class GenerationService {
       }
     }
 
-    // 2. Generate missing/failed image variations (exactly 2 variations)
+    // 2. Generate the single post image if not yet READY
     await this.prisma.generationJob.update({
       where: { id: jobId },
       data: { status: "GENERATING_IMAGES" }
@@ -461,17 +458,14 @@ export class GenerationService {
     for (const imgRow of imageRows) {
       if (imgRow.status === "READY") continue;
 
-      const promptToUse =
-        imgRow.variationIndex === 1
-          ? existingPost.imagePrompt1 || existingPost.title
-          : existingPost.imagePrompt2 || existingPost.title;
+      const promptToUse = existingPost.imagePrompt1 || existingPost.title;
 
       try {
         const imgRes = await this.gemini.generateImage(geminiKey, promptToUse);
         const newKey = this.storage.buildObjectKey(
           userId,
           jobId,
-          imgRow.variationIndex as 1 | 2,
+          1,
           imgRes.meta.mimeType
         );
         await this.storage.putObject(newKey, imgRes.buffer, imgRes.meta.mimeType);
@@ -524,15 +518,15 @@ export class GenerationService {
       }
     }
 
-    // 3. Finalize job status based on post + 2 image statuses
+    // 3. Finalize job status based on post + 1 image status
     const finalImages = await this.prisma.generatedImage.findMany({ where: { jobId } });
     const readyCount = finalImages.filter((i) => i.status === "READY").length;
 
     let finalStatus: GenerationJobStatus = "COMPLETED";
     let errorMessage: string | null = null;
-    if (readyCount < 2) {
+    if (readyCount < 1) {
       finalStatus = "PARTIAL_FAILED";
-      errorMessage = `${2 - readyCount} of 2 image variations failed to generate. You can retry to complete the remaining variation(s).`;
+      errorMessage = "Post generated, but the image failed to generate. You can retry to complete the image.";
     }
 
     await this.prisma.generationJob.update({
@@ -656,8 +650,7 @@ export class GenerationService {
         title: validatedPost.title,
         body: validatedPost.body,
         hashtags: validatedPost.hashtags,
-        imagePrompt1: validatedPost.imagePrompt1,
-        imagePrompt2: validatedPost.imagePrompt2
+        imagePrompt1: validatedPost.imagePrompt1
       },
       create: {
         jobId: job.id,
@@ -665,8 +658,7 @@ export class GenerationService {
         title: validatedPost.title,
         body: validatedPost.body,
         hashtags: validatedPost.hashtags,
-        imagePrompt1: validatedPost.imagePrompt1,
-        imagePrompt2: validatedPost.imagePrompt2
+        imagePrompt1: validatedPost.imagePrompt1
       }
     });
 
@@ -682,7 +674,7 @@ export class GenerationService {
       }
     });
 
-    // Verify each of the 2 predetermined image objects in StorageService
+    // Verify the single predetermined image object in StorageService
     let readyCount = 0;
     for (const imgRow of job.images) {
       if (imgRow.status === "READY") {
@@ -707,7 +699,7 @@ export class GenerationService {
             sizeBytes: meta.sizeBytes,
             width: meta.width,
             height: meta.height,
-            promptUsed: imgRow.variationIndex === 1 ? validatedPost.imagePrompt1 : validatedPost.imagePrompt2,
+            promptUsed: validatedPost.imagePrompt1,
             status: "READY",
             errorMessage: null
           }
@@ -732,7 +724,7 @@ export class GenerationService {
       }
     }
 
-    const finalStatus: GenerationJobStatus = readyCount === 2 ? "COMPLETED" : "PARTIAL_FAILED";
+    const finalStatus: GenerationJobStatus = readyCount >= 1 ? "COMPLETED" : "PARTIAL_FAILED";
     const updatedJob = await this.prisma.$transaction(async (tx) => {
       const nextJob = await tx.generationJob.update({
         where: { id: job.id },
@@ -741,7 +733,7 @@ export class GenerationService {
           errorMessage:
             finalStatus === "COMPLETED"
               ? null
-              : `${2 - readyCount} of 2 image variations failed verification`,
+              : "Post generated, but the uploaded image failed verification",
           completedAt: finalStatus === "COMPLETED" ? new Date() : null
         },
         include: { post: true, images: { orderBy: { variationIndex: "asc" } } }
@@ -852,8 +844,7 @@ export class GenerationService {
       }
 
       const img1 = job.images.find((i) => i.variationIndex === 1)!;
-      const img2 = job.images.find((i) => i.variationIndex === 2)!;
-      await this.dispatchPlatformFreeJob(job.id, nextCorrelationId, prompts, img1.storageKey, img2.storageKey, webhookConfig);
+      await this.dispatchPlatformFreeJob(job.id, nextCorrelationId, prompts, img1.storageKey, webhookConfig);
     }
 
     return this.prisma.generationJob.findUniqueOrThrow({

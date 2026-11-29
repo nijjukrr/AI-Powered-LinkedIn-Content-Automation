@@ -314,7 +314,7 @@ describe("M3 Free Entitlement Concurrency & Refund Policy", () => {
 });
 
 describe("M3 GenerationService: BYOK, Idempotency, Partial Failure, Retry & Tenant Isolation", () => {
-  it("executes BYOK generation (1 post + 2 images), deduplicates idempotencyKey, and recovers partial failure via retry", async () => {
+  it("executes BYOK generation (1 post + 1 image), deduplicates idempotencyKey, and recovers partial failure via retry", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-gen-test-"));
     try {
       const prisma = createMockM3Prisma();
@@ -339,8 +339,7 @@ describe("M3 GenerationService: BYOK, Idempotency, Partial Failure, Retry & Tena
                         title: "Deterministic AI Pipelines",
                         body: "Build reliable multi-step AI pipelines with strict schema checks.",
                         hashtags: ["AI", "Engineering"],
-                        imagePrompt1: "Prompt 1",
-                        imagePrompt2: "Prompt 2"
+                        imagePrompt1: "Prompt 1"
                       })
                     }
                   }
@@ -353,8 +352,8 @@ describe("M3 GenerationService: BYOK, Idempotency, Partial Failure, Retry & Tena
           maxRetries: 0,
           fetchFn: async () => {
             imageCallCount++;
-            if (imageCallCount === 2) {
-              // Fail variation 2 on initial run -> PARTIAL_FAILED
+            if (imageCallCount === 1) {
+              // Fail single image on initial run -> PARTIAL_FAILED
               return new Response("{}", { status: 503 });
             }
             return new Response(
@@ -382,8 +381,9 @@ describe("M3 GenerationService: BYOK, Idempotency, Partial Failure, Retry & Tena
       assert.equal(first.deduplicated, false);
       assert.equal(first.job.status, "PARTIAL_FAILED");
       assert.equal(first.job.post.title, "Deterministic AI Pipelines");
-      assert.equal(first.job.images[0].status, "READY");
-      assert.equal(first.job.images[1].status, "FAILED");
+      assert.equal(first.job.images.length, 1);
+      assert.equal(first.job.images[0].variationIndex, 1);
+      assert.equal(first.job.images[0].status, "FAILED");
 
       // Idempotent duplicate returns existing job without calling adapters again
       const dup = await service.createAndExecuteGeneration({
@@ -394,14 +394,14 @@ describe("M3 GenerationService: BYOK, Idempotency, Partial Failure, Retry & Tena
       });
       assert.equal(dup.deduplicated, true);
       assert.equal(dup.job.id, first.job.id);
-      assert.equal(imageCallCount, 2);
+      assert.equal(imageCallCount, 1);
 
-      // Retry recovers ONLY variation 2 and preserves post -> COMPLETED
+      // Retry recovers the single image and preserves post -> COMPLETED
       const retried = await service.retryJob("user_a", first.job.id);
       assert.equal(retried.status, "COMPLETED");
+      assert.equal(retried.images.length, 1);
       assert.equal(retried.images[0].status, "READY");
-      assert.equal(retried.images[1].status, "READY");
-      assert.equal(imageCallCount, 3);
+      assert.equal(imageCallCount, 2);
 
       // Cross-user retry/refund blocked (404)
       await assert.rejects(() => service.retryJob("user_b", first.job.id), /not found/i);
@@ -551,8 +551,7 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
       });
       await prisma.generatedImage.createMany({
         data: [
-          { jobId: job.id, userId: "user_stale_cb", variationIndex: 1, prompt: "p1", storageKey: `generations/user_stale_cb/${job.id}/variation-1.png`, status: "PENDING" },
-          { jobId: job.id, userId: "user_stale_cb", variationIndex: 2, prompt: "p2", storageKey: `generations/user_stale_cb/${job.id}/variation-2.png`, status: "PENDING" }
+          { jobId: job.id, userId: "user_stale_cb", variationIndex: 1, prompt: "p1", storageKey: `generations/user_stale_cb/${job.id}/variation-1.png`, status: "PENDING" }
         ]
       });
 
@@ -566,8 +565,7 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
               title: "Late Post",
               body: "Should never resurrect",
               hashtags: ["AI"],
-              imagePrompt1: "p1",
-              imagePrompt2: "p2"
+              imagePrompt1: "p1"
             },
             images: []
           }),
@@ -588,8 +586,7 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
               title: "Old Attempt Post",
               body: "Should be rejected",
               hashtags: ["AI"],
-              imagePrompt1: "p1",
-              imagePrompt2: "p2"
+              imagePrompt1: "p1"
             },
             images: []
           }),
@@ -628,13 +625,10 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
       await entitlementService.reserveForJob("user_dup_cb", job.id);
 
       const key1 = `generations/user_dup_cb/${job.id}/variation-1.png`;
-      const key2 = `generations/user_dup_cb/${job.id}/variation-2.png`;
       await storageService.putObject(key1, VALID_PNG_1X1, "image/png");
-      await storageService.putObject(key2, VALID_PNG_1X1, "image/png");
       await prisma.generatedImage.createMany({
         data: [
-          { jobId: job.id, userId: "user_dup_cb", variationIndex: 1, prompt: "prompt 1", storageKey: key1, status: "PENDING" },
-          { jobId: job.id, userId: "user_dup_cb", variationIndex: 2, prompt: "prompt 2", storageKey: key2, status: "PENDING" }
+          { jobId: job.id, userId: "user_dup_cb", variationIndex: 1, prompt: "prompt 1", storageKey: key1, status: "PENDING" }
         ]
       });
 
@@ -646,12 +640,10 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
           title: "Idempotent Post",
           body: "Saved once even on concurrent callbacks.",
           hashtags: ["LinkedIn"],
-          imagePrompt1: "prompt 1",
-          imagePrompt2: "prompt 2"
+          imagePrompt1: "prompt 1"
         },
         images: [
-          { variationIndex: 1, storageKey: key1, status: "COMPLETED" },
-          { variationIndex: 2, storageKey: key2, status: "COMPLETED" }
+          { variationIndex: 1, storageKey: key1, status: "COMPLETED" }
         ]
       };
 
@@ -670,7 +662,7 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
         where: { id: job.id },
         include: { post: true, images: true }
       });
-      assert.equal(detail.images.length, 2);
+      assert.equal(detail.images.length, 1);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

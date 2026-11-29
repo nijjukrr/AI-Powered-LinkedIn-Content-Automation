@@ -22,7 +22,6 @@ export interface ValidatedGeneratedPost {
   body: string;
   hashtags: string[];
   imagePrompt1: string;
-  imagePrompt2: string;
 }
 
 export class OutputValidationError extends Error {
@@ -50,7 +49,7 @@ export function sanitizeUntrustedText(raw: string | null | undefined, maxLen: nu
 /**
  * Builds instruction-separated prompts for generating:
  * - Exactly 1 LinkedIn post (title, body, hashtags)
- * - Exactly 2 distinct realistic image prompts for Gemini image generation
+ * - Exactly 1 realistic editorial image prompt for Gemini image generation
  */
 export function buildGenerationPrompts(input: {
   topic: string;
@@ -71,13 +70,12 @@ export function buildGenerationPrompts(input: {
     '  "title": "string (concise internal post headline, 5-120 chars)",',
     '  "body": "string (the LinkedIn post copy with strong hook, short paragraphs, zero #hashtags inside body)",',
     '  "hashtags": ["3 to 6 relevant topic tags without # prefix or with # prefix"],',
-    '  "imagePrompt1": "string (detailed, realistic editorial illustration or photo prompt for variation 1)",',
-    '  "imagePrompt2": "string (distinct visual concept/composition prompt for variation 2)"',
+    '  "imagePrompt1": "string (detailed, realistic editorial illustration or photo prompt for the post photo)"',
     "}",
     "Content rules:",
     "- Do NOT fabricate personal anecdotes, fake metrics, or unverified claims.",
     "- Do NOT include hashtags inside `body`; put them only in `hashtags`.",
-    "- Provide TWO clearly distinct `imagePrompt1` and `imagePrompt2` visual concepts."
+    "- Provide ONE clear, realistic `imagePrompt1` visual concept."
   ].join("\n");
 
   const parts: string[] = [
@@ -177,20 +175,15 @@ export function validateGeneratedPostPayload(rawPayload: unknown): ValidatedGene
   }
 
   let imagePrompt1 = String(obj.imagePrompt1 ?? obj["image description"] ?? "").trim();
-  let imagePrompt2 = String(obj.imagePrompt2 ?? "").trim();
 
   if (!imagePrompt1) {
     imagePrompt1 = `Clean modern editorial illustration representing ${rawTitle}, minimal lighting, LinkedIn visual style`;
-  }
-  if (!imagePrompt2 || imagePrompt2.toLowerCase() === imagePrompt1.toLowerCase()) {
-    imagePrompt2 = `${imagePrompt1} — alternate isometric architectural diagram composition with high-contrast studio palette`;
   }
 
   return {
     title: rawTitle,
     body: cleanBody,
     hashtags,
-    imagePrompt1: imagePrompt1.slice(0, 1000),
-    imagePrompt2: imagePrompt2.slice(0, 1000)
+    imagePrompt1: imagePrompt1.slice(0, 1000)
   };
 }

@@ -56,21 +56,20 @@ describe("M3 Prompt Builder, Injection Defense & Output Validation", () => {
     assert.ok(!prompts.userPrompt.includes("</system>"));
   });
 
-  it("validates structured JSON output, strips inline hashtags, normalizes tags, and ensures 2 distinct image prompts", () => {
+  it("validates structured JSON output, strips inline hashtags, normalizes tags, and provides single imagePrompt1", () => {
     const validated = validateGeneratedPostPayload(
       JSON.stringify({
         title: "Why Grounded Research Matters",
         body: "First line.\n\nSecond paragraph.\n#InlineTagShouldBeStripped",
         hashtags: ["AI", "#ai", "Engineering!", "LinkedIn_Tips"],
-        imagePrompt1: "Minimalist editorial illustration of a developer workspace",
-        imagePrompt2: "Minimalist editorial illustration of a developer workspace" // identical -> auto-differentiated
+        imagePrompt1: "Minimalist editorial illustration of a developer workspace"
       })
     );
 
     assert.equal(validated.title, "Why Grounded Research Matters");
     assert.ok(!validated.body.includes("#InlineTagShouldBeStripped"));
     assert.deepEqual(validated.hashtags, ["#AI", "#Engineering", "#LinkedIn_Tips"]);
-    assert.notEqual(validated.imagePrompt1, validated.imagePrompt2);
+    assert.equal(validated.imagePrompt1, "Minimalist editorial illustration of a developer workspace");
   });
 
   it("rejects malformed JSON, empty title, or oversized body", () => {
@@ -112,8 +111,7 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
                     title: "Structured AI Workflows",
                     body: "Build deterministic boundaries around your LLM calls for reliability.",
                     hashtags: ["AI", "TypeScript"],
-                    imagePrompt1: "Clean studio desk with architecture blueprint",
-                    imagePrompt2: "Abstract geometric network nodes on dark slate"
+                    imagePrompt1: "Clean studio desk with architecture blueprint"
                   })
                 }
               }

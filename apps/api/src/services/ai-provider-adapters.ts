@@ -86,10 +86,9 @@ export const LINKEDIN_POST_JSON_SCHEMA = {
         type: "array",
         items: { type: "string" }
       },
-      imagePrompt1: { type: "string" },
-      imagePrompt2: { type: "string" }
+      imagePrompt1: { type: "string" }
     },
-    required: ["title", "body", "hashtags", "imagePrompt1", "imagePrompt2"],
+    required: ["title", "body", "hashtags", "imagePrompt1"],
     additionalProperties: false
   }
 } as const;

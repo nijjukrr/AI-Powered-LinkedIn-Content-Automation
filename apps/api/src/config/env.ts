@@ -218,6 +218,17 @@ export const getPlatformFreeDailyLimit = (): number | null => {
 };
 
 /**
+ * Configurable global total cap on PLATFORM_FREE generation jobs.
+ * Default: null (no total cap enforced unless configured to a positive integer).
+ */
+export const getPlatformFreeMaxTotal = (): number | null => {
+  const raw = process.env.PLATFORM_FREE_MAX_TOTAL?.trim();
+  if (!raw) return null;
+  const parsed = parseInt(raw, 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
+};
+
+/**
  * Configurable email-verification requirement for PLATFORM_FREE generation.
  * Default: false (until email verification column and delivery are enabled).
  */

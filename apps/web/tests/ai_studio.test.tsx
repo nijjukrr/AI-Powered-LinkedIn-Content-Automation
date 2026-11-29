@@ -8,7 +8,7 @@ import { AiStudioManager } from "../src/components/AiStudioManager";
 import type { GenerationJob } from "../src/types/api";
 
 describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
-  it("renders completed GenerationJob with 1 editable post, 2 image variations, and zero publishing buttons", () => {
+  it("renders completed GenerationJob with 1 editable post, 1 image, and zero publishing buttons", () => {
     const completedJob: GenerationJob = {
       id: "job_m3_1",
       userId: "user_1",
@@ -47,17 +47,6 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
           status: "READY",
           previewUrl: "/api/images/img_1",
           promptUsed: "Editorial diagram"
-        },
-        {
-          id: "img_2",
-          jobId: "job_m3_1",
-          userId: "user_1",
-          variationIndex: 2,
-          storageKey: "generations/user_1/job_m3_1/variation-2.png",
-          mimeType: "image/png",
-          status: "READY",
-          previewUrl: "/api/images/img_2",
-          promptUsed: "Isometric architecture"
         }
       ]
     };
@@ -95,9 +84,9 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     );
 
     assert.ok(html.includes("Structured AI Workflows"));
-    assert.ok(html.includes("Variation #1"));
-    assert.ok(html.includes("Variation #2"));
-    assert.ok(html.includes("Preferred Image Selected"));
+    assert.ok(html.includes("Post Image"));
+    assert.ok(!html.includes("Variation #2"));
+    assert.ok(html.includes("Draft Image Selected"));
     assert.ok(html.includes("Save Draft"));
     assert.ok(html.includes("PostgreSQL Indexing"));
     assert.ok(!/Publish to LinkedIn/i.test(html), "M3 must not render LinkedIn publishing controls");
@@ -135,16 +124,6 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
           variationIndex: 1,
           storageKey: "k1",
           mimeType: "image/png",
-          status: "READY",
-          previewUrl: "/api/images/img_p1"
-        },
-        {
-          id: "img_p2",
-          jobId: "job_partial",
-          userId: "user_1",
-          variationIndex: 2,
-          storageKey: "k2",
-          mimeType: "image/png",
           status: "FAILED",
           errorMessage: "Gemini 503"
         }
@@ -164,22 +143,22 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     assert.ok(html.includes("Gemini 503"));
   });
 
-  it("validates workflows/saas_content_generation.json has no LinkedIn/Telegram nodes and uses AI Gateway models", () => {
+  it("validates workflows/saas_content_generation.json has 9 nodes, single image, no LinkedIn/Telegram nodes, and AI Gateway models", () => {
     const wfPath = path.resolve(import.meta.dirname, "../../../workflows/saas_content_generation.json");
     const wf = JSON.parse(fs.readFileSync(wfPath, "utf-8"));
 
     assert.equal(wf.active, false);
-    assert.ok(Array.isArray(wf.nodes) && wf.nodes.length >= 10);
+    assert.equal(wf.nodes.length, 9);
 
     const nodeTypes = wf.nodes.map((n: any) => n.type);
     assert.ok(!nodeTypes.some((t: string) => /linkedIn|telegram/i.test(t)), "SaaS generation workflow must contain no LinkedIn or Telegram nodes");
+    assert.ok(!nodeTypes.includes("n8n-nodes-base.merge"), "Single-image workflow must not contain merge node");
 
     const openAiNodes = wf.nodes.filter((n: any) => n.type === "@n8n/n8n-nodes-langchain.lmChatOpenAi");
     const geminiNodes = wf.nodes.filter((n: any) => n.type === "@n8n/n8n-nodes-langchain.googleGemini");
     assert.equal(openAiNodes.length, 1);
     assert.equal(openAiNodes[0].parameters.model.value, "gpt-5.6-luna");
-    assert.equal(geminiNodes.length, 2);
+    assert.equal(geminiNodes.length, 1);
     assert.equal(geminiNodes[0].parameters.modelId.value, "models/gemini-3.1-flash-image");
-    assert.equal(geminiNodes[1].parameters.modelId.value, "models/gemini-3.1-flash-image");
   });
 });

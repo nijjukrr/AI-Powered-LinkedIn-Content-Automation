@@ -80,7 +80,6 @@ CREATE TABLE "GeneratedPost" (
     "body" TEXT NOT NULL,
     "hashtags" TEXT[] DEFAULT ARRAY[]::TEXT[],
     "imagePrompt1" TEXT,
-    "imagePrompt2" TEXT,
     "selectedImageId" TEXT,
     "isEdited" BOOLEAN NOT NULL DEFAULT false,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,

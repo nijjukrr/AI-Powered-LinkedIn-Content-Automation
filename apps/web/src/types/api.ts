@@ -143,7 +143,6 @@ export interface GeneratedPost {
   body: string;
   hashtags: string[];
   imagePrompt1?: string | null;
-  imagePrompt2?: string | null;
   selectedImageId?: string | null;
   isEdited: boolean;
   createdAt: string;

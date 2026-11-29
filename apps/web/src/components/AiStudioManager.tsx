@@ -225,9 +225,9 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
       hydrateDraftFields(res.job);
 
       if (res.job.status === "COMPLETED") {
-        setSuccess("Generated 1 LinkedIn post and 2 image variations.");
+        setSuccess("Generated 1 LinkedIn post and 1 editorial image.");
       } else if (res.job.status === "PARTIAL_FAILED") {
-        setError(res.job.errorMessage || "Post generated, but one or more image variations failed. You can retry.");
+        setError(res.job.errorMessage || "Post generated, but the image failed. You can retry.");
       } else if (res.job.status === "FAILED") {
         setError(res.job.errorMessage || "Generation failed.");
       } else {
@@ -547,16 +547,16 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
 
           <div className="composer-footer" style={{ marginTop: 18 }}>
             <span>
-              <span className="green-dot" /> Produces 1 editable draft + 2 image variations (no publishing in M3)
+              <span className="green-dot" /> Produces 1 editable draft + 1 editorial image (no publishing in M3)
             </span>
             <button type="submit" className="primary" disabled={generating}>
               {generating ? (
                 <>
-                  <RefreshCw size={15} className="spin" /> Generating post & 2 images...
+                  <RefreshCw size={15} className="spin" /> Generating post & image...
                 </>
               ) : (
                 <>
-                  <Sparkles size={15} /> Generate Post & Images
+                  <Sparkles size={15} /> Generate Post & Image
                 </>
               )}
             </button>
@@ -564,7 +564,7 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
         </form>
       </div>
 
-      {/* Active Job Workspace: Progress, 2 Image Variations, Preview & Draft Editor */}
+      {/* Active Job Workspace: Progress, 1 Post Image, Preview & Draft Editor */}
       {activeJob && (
         <div className="panel studio-workspace-panel">
           <div className="results-header">
@@ -603,14 +603,14 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
             )}
           </div>
 
-          {/* Image Variations Grid */}
+          {/* Generated Image Preview */}
           <div className="studio-images-section">
             <h3 className="sources-heading">
               <ImageIcon size={13} style={{ display: "inline", marginRight: 6 }} />
-              IMAGE VARIATIONS ({activeJob.images.filter((i) => i.status === "READY").length}/2 READY)
+              GENERATED IMAGE ({activeJob.images.filter((i) => i.status === "READY").length}/1 READY)
             </h3>
             <div className="studio-images-grid">
-              {activeJob.images.map((img) => {
+              {activeJob.images.slice(0, 1).map((img) => {
                 const isSelected = selectedImageId === img.id;
                 return (
                   <div
@@ -619,7 +619,7 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
                     onClick={() => img.status === "READY" && setSelectedImageId(img.id)}
                   >
                     <div className="variation-head">
-                      <strong>Variation #{img.variationIndex}</strong>
+                      <strong>Post Image</strong>
                       <span className={`retrieval-status ${img.status === "READY" ? "fetched" : img.status === "FAILED" ? "failed" : "unknown"}`}>
                         {img.status}
                       </span>
@@ -627,7 +627,7 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
                     {img.status === "READY" && img.previewUrl ? (
                       <img
                         src={img.previewUrl}
-                        alt={`Variation ${img.variationIndex}`}
+                        alt="Generated LinkedIn post visual"
                         className="variation-img"
                       />
                     ) : (
@@ -638,7 +638,7 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
                     {img.promptUsed && <p className="variation-prompt">{img.promptUsed}</p>}
                     {img.status === "READY" && (
                       <div className="variation-select-label">
-                        {isSelected ? "✓ Preferred Image Selected" : "Click to select as preferred"}
+                        {isSelected ? "✓ Draft Image Selected" : "Click to attach to draft"}
                       </div>
                     )}
                   </div>
@@ -733,7 +733,7 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
         {jobs.length === 0 ? (
           <div className="empty-schedules">
             <Sparkles size={26} style={{ color: "#454f6b", margin: "0 auto 10px" }} />
-            <p>No generation jobs yet. Generate your first LinkedIn post and 2 image variations above.</p>
+            <p>No generation jobs yet. Generate your first LinkedIn post and editorial image above.</p>
           </div>
         ) : (
           <div className="sessions-table-wrap">
@@ -763,7 +763,7 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
                     </td>
                     <td><span className="meta-pill mode">{job.executionMode}</span></td>
                     <td><span className={`meta-pill status ${job.status.toLowerCase()}`}>{job.status}</span></td>
-                    <td>{job.images.filter((i) => i.status === "READY").length}/2</td>
+                    <td>{job.images.filter((i) => i.status === "READY").length}/1</td>
                     <td><small>{new Date(job.createdAt).toLocaleDateString()}</small></td>
                   </tr>
                 ))}
