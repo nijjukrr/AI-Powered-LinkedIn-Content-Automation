@@ -47,7 +47,13 @@ Approval is optional and configured independently for every schedule. The backen
 
 ## Current implementation status
 
-The dashboard has a publishing mode selector, but its save action is currently a UI preview and does not persist to the database yet. Dashboard post rows and metrics are sample data. Authentication, schedule CRUD, AI provider adapters, database-backed post CRUD, n8n callbacks and LinkedIn OAuth are not implemented. This starter is not production-ready.
+- Dashboard foundation and per-schedule publishing mode selector are present; the selector is still a UI preview and does not persist yet.
+- API now includes account registration/login, JWT-protected current-user lookup, user-scoped schedule CRUD, and a manual trigger that looks up the stored schedule mode before sending it to n8n.
+- Passwords are bcrypt-hashed; access tokens expire after eight hours.
+- AI generation remains n8n-only. The trigger contract lists OpenAI, Gemini, Mistral and Hugging Face as supported provider families, but the current n8n workflow has not yet been extended with dynamic provider selection/fallback.
+- Dashboard post rows and metrics remain sample data. Post CRUD, migrations, secure n8n callbacks, LinkedIn OAuth, refresh-token rotation, rate limiting and production scheduling are not implemented.
+
+This is an early development milestone, not production-ready software. See [Authentication and Schedule API](docs/authentication-and-schedules.md).
 
 ## Security requirements
 
