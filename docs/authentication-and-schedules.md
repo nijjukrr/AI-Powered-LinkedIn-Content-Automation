@@ -4,11 +4,12 @@ All endpoints use the `/api` prefix.
 
 ## Authentication
 
-- `POST /auth/register`: create account; password must be at least 12 characters.
-- `POST /auth/login`: verify credentials.
-- `GET /auth/me`: current account, requires `Authorization: Bearer <accessToken>`.
+- `POST /auth/register`: create account; password must be at least 12 characters. Sets `access_token` HttpOnly cookie and returns Bearer token.
+- `POST /auth/login`: verify credentials. Sets `access_token` HttpOnly cookie and returns Bearer token.
+- `GET /auth/me`: current account, accepts `Cookie: access_token=...` or `Authorization: Bearer <accessToken>`.
+- `POST /auth/logout`: clears the `access_token` HttpOnly cookie.
 
-Access tokens are JWTs with an eight-hour lifetime. Passwords are hashed with bcryptjs (12 rounds). Configure a random `JWT_SECRET` of at least 32 characters.
+Access tokens are JWTs with an eight-hour lifetime. Passwords are hashed with bcryptjs (12 rounds). Authentication cookies are set with `HttpOnly`, `SameSite=Lax`, and `Secure` (in production). Configure a random `JWT_SECRET` of at least 32 characters.
 
 This milestone does not yet include refresh tokens, email verification, password reset, MFA, or rate limiting. Do not describe it as production-grade authentication.
 

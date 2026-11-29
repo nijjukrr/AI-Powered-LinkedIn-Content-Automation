@@ -1,6 +1,7 @@
-import express, { type RequestHandler } from "express";
+import express, { type RequestHandler, type CookieOptions } from "express";
 import cors from "cors";
 import helmet from "helmet";
+import cookieParser from "cookie-parser";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
@@ -14,6 +15,7 @@ app.use(cors({
   origin: process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
   credentials: true
 }));
+app.use(cookieParser());
 app.use(express.json({ limit: "1mb" }));
 
 const JWT_SECRET = process.env.JWT_SECRET;
@@ -24,9 +26,21 @@ const requireJwtSecret = () => {
   return JWT_SECRET;
 };
 
+const COOKIE_NAME = "access_token";
+const getAuthCookieOptions = (): CookieOptions => ({
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax",
+  maxAge: 8 * 60 * 60 * 1000, // 8 hours in ms
+  path: "/"
+});
+
 const auth: RequestHandler = (req, res, next) => {
   const header = req.header("authorization");
-  const token = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
+  const bearerToken = header?.startsWith("Bearer ") ? header.slice(7) : undefined;
+  const cookieToken = req.cookies?.[COOKIE_NAME] as string | undefined;
+  const token = bearerToken || cookieToken;
+
   if (!token) return res.status(401).json({ error: "Authentication required" });
 
   try {
@@ -78,6 +92,7 @@ app.post("/api/auth/register", async (req, res, next) => {
       select: { id: true, email: true, displayName: true }
     });
     const token = jwt.sign({}, secret, { subject: user.id, expiresIn: "8h" });
+    res.cookie(COOKIE_NAME, token, getAuthCookieOptions());
     return res.status(201).json({ user, accessToken: token, tokenType: "Bearer", expiresIn: 28800 });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
@@ -97,6 +112,7 @@ app.post("/api/auth/login", async (req, res, next) => {
       return res.status(401).json({ error: "Email or password is incorrect" });
     }
     const token = jwt.sign({}, secret, { subject: user.id, expiresIn: "8h" });
+    res.cookie(COOKIE_NAME, token, getAuthCookieOptions());
     return res.json({
       user: { id: user.id, email: user.email, displayName: user.displayName },
       accessToken: token,
@@ -106,6 +122,16 @@ app.post("/api/auth/login", async (req, res, next) => {
   } catch (error) {
     return next(error);
   }
+});
+
+app.post("/api/auth/logout", (_req, res) => {
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === "production",
+    sameSite: "lax",
+    path: "/"
+  });
+  return res.json({ message: "Successfully logged out" });
 });
 
 app.get("/api/auth/me", auth, async (_req, res, next) => {
