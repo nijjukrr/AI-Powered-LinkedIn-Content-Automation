@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import request from "supertest";
 import jwt from "jsonwebtoken";
+
+// Ensure JWT_SECRET is configured before loading app
+process.env.JWT_SECRET = process.env.JWT_SECRET || "ci-only-secret-that-is-longer-than-thirty-two-characters";
+
 import app, { isValidCronExpression, isValidTimezone } from "../src/app.js";
 
-const JWT_SECRET = process.env.JWT_SECRET || "ci-only-secret-that-is-longer-than-thirty-two-characters";
+const JWT_SECRET = process.env.JWT_SECRET;
 
 describe("LinkedIn Studio API & Security Hardening", () => {
   it("returns a healthy service status", async () => {
