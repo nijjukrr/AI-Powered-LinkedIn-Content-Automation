@@ -17,14 +17,20 @@ enum PostStatus {
   FAILED
 }
 
+enum PublishingMode {
+  AUTO_PUBLISH
+  REQUIRE_APPROVAL
+}
+
 model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
+  id           String     @id @default(cuid())
+  email        String     @unique
   passwordHash String
   displayName  String?
   posts        Post[]
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  schedules    PublishingSchedule[]
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
 }
 
 model Post {
@@ -45,6 +51,21 @@ model Post {
 
   @@index([userId, status])
   @@index([scheduledAt])
+}
+
+model PublishingSchedule {
+  id             String         @id @default(cuid())
+  userId         String
+  user           User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  name           String
+  enabled        Boolean        @default(true)
+  timezone       String         @default("Asia/Kolkata")
+  cronExpression String
+  publishingMode PublishingMode @default(REQUIRE_APPROVAL)
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([userId, enabled])
 }
 
 model AutomationExecution {
