@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback } from "react";
 import {
   Activity, CalendarDays, ChartNoAxesCombined, ChevronDown, CircleHelp,
   FileText, Image, LayoutDashboard, Menu, Plus, Search, Send, Settings,
-  Sparkles, WandSparkles, Workflow, Zap, LogOut
+  Sparkles, WandSparkles, Workflow, Zap, LogOut, X
 } from "lucide-react";
 import { useAuth } from "./context/AuthContext";
 import { AuthModal } from "./components/AuthModal";
@@ -22,6 +22,7 @@ const recentPosts = [
 export function Dashboard() {
   const { user, logout } = useAuth();
   const [currentTab, setCurrentTab] = useState<"overview" | "research">("overview");
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [health, setHealth] = useState<Health>("checking");
   const [topic, setTopic] = useState("");
   const [generating, setGenerating] = useState(false);
@@ -79,31 +80,50 @@ export function Dashboard() {
 
   const userInitial = (user?.displayName || user?.email || "U").slice(0, 1).toUpperCase();
   const activeSchedulesCount = schedules.filter((s) => s.enabled).length;
+  const selectTab = (tab: "overview" | "research") => {
+    setCurrentTab(tab);
+    setMobileNavOpen(false);
+  };
 
   return (
     <div className="shell">
-      <aside className="sidebar">
+      {mobileNavOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMobileNavOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+      <aside className={mobileNavOpen ? "sidebar open" : "sidebar"}>
         <div className="brand">
           <div className="brand-mark"><WandSparkles size={19} /></div>
           <div><strong>LinkedIn AI</strong><span>STUDIO</span></div>
+          <button
+            type="button"
+            className="icon-button mobile-close"
+            aria-label="Close menu"
+            onClick={() => setMobileNavOpen(false)}
+          >
+            <X size={17} />
+          </button>
         </div>
         <div className="workspace">
           <div className="avatar">{userInitial}</div>
-          <div><b>{user?.displayName || "Personal Workspace"}</b><small>{user?.email}</small></div>
+          <div><b>{user?.displayName || "Personal Workspace"}</b><small title={user?.email}>{user?.email}</small></div>
           <ChevronDown size={15}/>
         </div>
         <p className="nav-label">WORKSPACE</p>
         <nav>
           <a
             className={currentTab === "overview" ? "active" : ""}
-            onClick={() => setCurrentTab("overview")}
+            onClick={() => selectTab("overview")}
             style={{ cursor: "pointer" }}
           >
             <LayoutDashboard size={17}/> Overview
           </a>
           <a
             className={currentTab === "research" ? "active" : ""}
-            onClick={() => setCurrentTab("research")}
+            onClick={() => selectTab("research")}
             style={{ cursor: "pointer" }}
           >
             <Search size={17}/> AI Web Research <span className="new">M2</span>
@@ -132,7 +152,15 @@ export function Dashboard() {
 
       <main className="main">
         <header className="topbar">
-          <button className="icon-button mobile-menu" aria-label="Open menu"><Menu size={19}/></button>
+          <button
+            type="button"
+            className="icon-button mobile-menu"
+            aria-label="Open menu"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((open) => !open)}
+          >
+            <Menu size={19}/>
+          </button>
           <div className="crumb">
             Workspace <span>/</span> <b>{currentTab === "overview" ? "Overview" : "AI Web Research Studio (M2)"}</b>
           </div>

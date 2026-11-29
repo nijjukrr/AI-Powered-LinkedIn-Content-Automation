@@ -113,6 +113,29 @@ describe("Research API & Tenant Isolation (M2)", () => {
       assert.equal(response.status, 400);
       assert.ok(response.body.error.includes("violate security or SSRF policies"));
     });
+
+    it("rejects localhost, loopback 127.0.0.1, RFC 1918 private IPs, and IPv6 ::1 even in non-production", async () => {
+      const restrictedUrls = [
+        "http://localhost:4000/api/health",
+        "http://127.0.0.1:8080/admin",
+        "http://10.0.0.1/internal",
+        "http://192.168.1.1/router",
+        "http://[::1]/secret"
+      ];
+
+      for (const targetUrl of restrictedUrls) {
+        const response = await request(app)
+          .post("/api/research")
+          .set("Authorization", `Bearer ${userAToken}`)
+          .send({
+            mode: "MANUAL",
+            urls: [targetUrl]
+          });
+
+        assert.equal(response.status, 400, `Expected HTTP 400 for SSRF target ${targetUrl}, got ${response.status}`);
+        assert.ok(response.body.error.includes("violate security or SSRF policies"));
+      }
+    });
   });
 
   describe("Research Rate Limiter Headers", () => {

@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ResearchManager, normalizeRetrievalStatus } from "../src/components/ResearchManager";
+import { AuthContext } from "../src/context/AuthContext";
+import { Dashboard } from "../src/App";
 import type { ResearchSession } from "../src/types/api";
 
 describe("ResearchManager Frontend Regression Tests (M2)", () => {
@@ -114,6 +118,47 @@ describe("ResearchManager Frontend Regression Tests (M2)", () => {
       assert.ok(html.includes("retrieval-status filtered_ssrf"));
       assert.ok(html.includes("retrieval-status unknown"));
       assert.ok(html.includes("Legacy Source Without Status"));
+    });
+  });
+
+  describe("Responsive Layout, Mobile Drawer & Sidebar Overflow Regression", () => {
+    it("renders mobile drawer trigger, close button, aria-expanded, and email title inside Dashboard", () => {
+      const longEmail = "m2.extremely.long.workspace.user.email@enterprise-domain.example.com";
+      const html = renderToStaticMarkup(
+        React.createElement(
+          AuthContext.Provider,
+          {
+            value: {
+              user: { id: "u1", email: longEmail, displayName: "M2 Responsive Tester" },
+              loading: false,
+              error: null,
+              login: async () => {},
+              register: async () => {},
+              logout: async () => {},
+              clearError: () => {}
+            }
+          },
+          React.createElement(Dashboard)
+        )
+      );
+
+      assert.ok(html.includes("mobile-menu"), "Topbar must include mobile-menu hamburger button");
+      assert.ok(html.includes("mobile-close"), "Sidebar must include mobile-close drawer button");
+      assert.ok(html.includes('aria-expanded="false"'), "Hamburger button must expose aria-expanded");
+      assert.ok(html.includes(`title="${longEmail}"`), "Sidebar workspace email must include tooltip title");
+    });
+
+    it("enforces responsive mobile stacking after desktop grid rule, drawer CSS, and workspace email ellipsis truncation", () => {
+      const cssPath = path.resolve(import.meta.dirname, "../src/styles.css");
+      const css = fs.readFileSync(cssPath, "utf-8");
+
+      const desktopGridIdx = css.indexOf(".research-modes-grid{display:grid;grid-template-columns:repeat(3,1fr)");
+      const mobileGridIdx = css.lastIndexOf(".research-modes-grid{grid-template-columns:1fr}");
+      assert.ok(desktopGridIdx !== -1 && mobileGridIdx > desktopGridIdx, "Mobile stacking media rule must follow desktop 3-col rule in CSS cascade");
+      assert.ok(css.includes(".sidebar.open{transform:translateX(0)}"), "Mobile drawer open class must slide sidebar into view");
+      assert.ok(css.includes(".sidebar-backdrop{display:block"), "Mobile drawer must render backdrop overlay");
+      assert.ok(css.includes("text-overflow:ellipsis"), "Workspace email must truncate cleanly with ellipsis");
+      assert.ok(css.includes("min-width:0"), "Workspace flex child must allow shrinking without crowding chevron");
     });
   });
 });

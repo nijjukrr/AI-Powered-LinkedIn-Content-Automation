@@ -335,7 +335,7 @@ app.post("/api/research", auth, researchRateLimiter, async (req, res, next) => {
   if (urls.length > 0) {
     for (const u of urls) {
       const urlCheck = await validateOutboundUrl(u, {
-        allowLocalhostInDev: process.env.NODE_ENV !== "production"
+        allowLocalhostInDev: false
       });
       if (!urlCheck.isValid) {
         return res.status(400).json({
