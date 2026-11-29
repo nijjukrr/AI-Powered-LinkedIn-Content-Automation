@@ -3,6 +3,7 @@ import { describe, it, before, after } from "node:test";
 import request from "supertest";
 import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
+import { NonceService } from "../../src/services/nonce-service.js";
 
 // Ensure JWT secret is set
 process.env.JWT_SECRET = process.env.JWT_SECRET || "ci-only-secret-that-is-longer-than-thirty-two-characters";
@@ -133,6 +134,7 @@ describe("Live PostgreSQL Integration & API Authorization Suite", () => {
     assert.ok(tableNames.includes("Post"), "Post table must exist in public schema");
     assert.ok(tableNames.includes("PublishingSchedule"), "PublishingSchedule table must exist in public schema");
     assert.ok(tableNames.includes("AutomationExecution"), "AutomationExecution table must exist in public schema");
+    assert.ok(tableNames.includes("WebhookNonce"), "WebhookNonce table must exist in public schema");
     assert.ok(tableNames.includes("_prisma_migrations"), "_prisma_migrations tracking table must exist");
 
     // Verify enums
@@ -440,5 +442,34 @@ describe("Live PostgreSQL Integration & API Authorization Suite", () => {
     // Verify record is deleted in PostgreSQL
     const deletedInDb = await prisma.publishingSchedule.findUnique({ where: { id: scheduleAId } });
     assert.equal(deletedInDb, null);
+  });
+
+  it("8. WebhookNonce enforces atomic uniqueness and persistent replay prevention in PostgreSQL", async (t) => {
+    if (!isDatabaseAvailable || !prisma) {
+      if (requireLiveDatabase) assert.fail("Database required.");
+      t.skip("Live PostgreSQL integration unavailable in current environment.");
+      return;
+    }
+
+    const nonceService = new NonceService(prisma);
+    const testNonce = `nonce_${testRunNonce}_${Math.random().toString(36).slice(2, 8)}`;
+    const testSource = `${testEmailPrefix}_webhook`;
+
+    // First attempt: valid insertion into PostgreSQL
+    const firstAttempt = await nonceService.recordAndVerifyNonce(testNonce, testSource, 60000);
+    assert.equal(firstAttempt.valid, true);
+
+    // Verify record exists in PostgreSQL
+    const inDb = await prisma.webhookNonce.findUnique({ where: { nonce: testNonce } });
+    assert.ok(inDb);
+    assert.equal(inDb.source, testSource);
+
+    // Replay attempt: duplicate insertion of the exact same nonce MUST fail atomically
+    const replayAttempt = await nonceService.recordAndVerifyNonce(testNonce, testSource, 60000);
+    assert.equal(replayAttempt.valid, false);
+    assert.ok(replayAttempt.reason?.includes("replay attempt detected"));
+
+    // Cleanup the test nonce record
+    await prisma.webhookNonce.delete({ where: { nonce: testNonce } }).catch(() => {});
   });
 });

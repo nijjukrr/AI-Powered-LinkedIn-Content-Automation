@@ -201,9 +201,9 @@ describe("LinkedIn Studio API & Security Hardening", () => {
         .post("/api/schedules/nonexistent-id/trigger")
         .set("Authorization", `Bearer ${validToken}`);
 
-      // Webhook URL is not set in test environment, correctly responds 503
+      // Webhook URL or secret is not set in test environment, correctly responds 503
       assert.equal(response.status, 503);
-      assert.equal(response.body.error, "n8n webhook is not configured");
+      assert.equal(response.body.error, "n8n webhook is not configured or secret is invalid");
     });
   });
 });

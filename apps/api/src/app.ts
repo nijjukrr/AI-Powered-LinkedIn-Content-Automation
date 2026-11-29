@@ -7,11 +7,17 @@ import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CronExpressionParser } from "cron-parser";
+import { getJwtSecret, getClientOrigin, getWebhookConfig } from "./config/env.js";
+import { signWebhookPayload } from "./utils/webhook-signer.js";
+import { validateOutboundUrl, safeFetch, SSRFProtectionError } from "./utils/ssrf.js";
+import { NonceService } from "./services/nonce-service.js";
+import { authRateLimiter, triggerRateLimiter } from "./middleware/rate-limiter.js";
 
 const app = express();
 const prisma = new PrismaClient();
+const nonceService = new NonceService(prisma);
 
-const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
+const CLIENT_ORIGIN = getClientOrigin();
 
 app.use(helmet());
 app.use(cors({
@@ -58,13 +64,7 @@ const csrfProtection: RequestHandler = (req, res, next) => {
 
 app.use(csrfProtection);
 
-const requireJwtSecret = () => {
-  const secret = process.env.JWT_SECRET;
-  if (!secret || secret.length < 32) {
-    throw new Error("JWT_SECRET must be configured with at least 32 characters");
-  }
-  return secret;
-};
+const requireJwtSecret = () => getJwtSecret();
 
 const COOKIE_NAME = "access_token";
 const getAuthCookieOptions = (): CookieOptions => ({
@@ -162,7 +162,7 @@ app.get("/api/health", (_req, res) => {
   res.json({ status: "ok", service: "linkedin-studio-api" });
 });
 
-app.post("/api/auth/register", async (req, res, next) => {
+app.post("/api/auth/register", authRateLimiter, async (req, res, next) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid registration details", details: parsed.error.flatten() });
   try {
@@ -183,7 +183,7 @@ app.post("/api/auth/register", async (req, res, next) => {
   }
 });
 
-app.post("/api/auth/login", async (req, res, next) => {
+app.post("/api/auth/login", authRateLimiter, async (req, res, next) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid login details" });
   try {
@@ -284,37 +284,81 @@ app.delete("/api/schedules/:id", auth, async (req, res, next) => {
   }
 });
 
-app.post("/api/schedules/:id/trigger", auth, async (req, res, next) => {
+app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res, next) => {
   const scheduleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
-  const webhookUrl = process.env.N8N_WEBHOOK_URL;
-  if (!webhookUrl) return res.status(503).json({ error: "n8n webhook is not configured" });
+
+  // Fail closed if webhook URL or secret (< 32 chars) is missing or weak
+  let webhookConfig;
+  try {
+    webhookConfig = getWebhookConfig();
+  } catch {
+    return res.status(503).json({ error: "n8n webhook is not configured or secret is invalid" });
+  }
+
+  // SSRF Protection: Pre-validate outbound webhook URL
+  const urlValidation = await validateOutboundUrl(webhookConfig.webhookUrl, {
+    allowLocalhostInDev: process.env.NODE_ENV !== "production"
+  });
+  if (!urlValidation.isValid) {
+    return res.status(503).json({ error: "Webhook destination is prohibited by SSRF security policy" });
+  }
+
   try {
     const schedule = await prisma.publishingSchedule.findFirst({
       where: { id: scheduleId, userId: res.locals.userId, enabled: true }
     });
     if (!schedule) return res.status(404).json({ error: "Enabled schedule not found" });
 
-    const response = await fetch(webhookUrl, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        ...(process.env.N8N_WEBHOOK_SECRET ? { "x-automation-secret": process.env.N8N_WEBHOOK_SECRET } : {})
+    const rawPayload = JSON.stringify({
+      source: "linkedin-studio",
+      event: "schedule.manual_trigger",
+      schedule: {
+        id: schedule.id,
+        name: schedule.name,
+        timezone: schedule.timezone,
+        cronExpression: schedule.cronExpression,
+        publishingMode: schedule.publishingMode
       },
-      body: JSON.stringify({
-        source: "linkedin-studio",
-        event: "schedule.manual_trigger",
-        schedule: {
-          id: schedule.id,
-          name: schedule.name,
-          timezone: schedule.timezone,
-          cronExpression: schedule.cronExpression,
-          publishingMode: schedule.publishingMode
-        },
-        aiProviders: ["OPENAI", "GEMINI", "MISTRAL", "HUGGING_FACE"],
-        requestedAt: new Date().toISOString()
-      })
+      aiProviders: ["OPENAI", "GEMINI", "MISTRAL", "HUGGING_FACE"],
+      requestedAt: new Date().toISOString()
     });
-    if (!response.ok) return res.status(502).json({ error: "n8n rejected the trigger", upstreamStatus: response.status });
+
+    // HMAC-SHA256 request signing
+    const signed = signWebhookPayload(rawPayload, webhookConfig.webhookSecret);
+
+    // Persistent atomic replay prevention in PostgreSQL
+    try {
+      const nonceResult = await nonceService.recordAndVerifyNonce(signed.nonce, "schedule_trigger");
+      if (!nonceResult.valid) {
+        return res.status(409).json({ error: nonceResult.reason });
+      }
+    } catch (nonceErr) {
+      // If database is unavailable during replay validation, fail closed
+      return res.status(503).json({ error: "Replay validation failed due to database unavailability" });
+    }
+
+    const response = await safeFetch(
+      webhookConfig.webhookUrl,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-request-timestamp": signed.headers["x-request-timestamp"],
+          "x-nonce": signed.headers["x-nonce"],
+          "x-signature-sha256": signed.headers["x-signature-sha256"],
+          "x-automation-secret": webhookConfig.webhookSecret
+        },
+        body: rawPayload
+      },
+      {
+        allowLocalhostInDev: process.env.NODE_ENV !== "production"
+      }
+    );
+
+    if (!response.ok) {
+      return res.status(502).json({ error: "n8n rejected the trigger", upstreamStatus: response.status });
+    }
+
     return res.status(202).json({
       accepted: true,
       scheduleId: schedule.id,
@@ -322,6 +366,9 @@ app.post("/api/schedules/:id/trigger", auth, async (req, res, next) => {
       message: "Execution request accepted by n8n"
     });
   } catch (error) {
+    if (error instanceof SSRFProtectionError) {
+      return res.status(503).json({ error: "Webhook destination is prohibited by SSRF security policy" });
+    }
     return next(error);
   }
 });

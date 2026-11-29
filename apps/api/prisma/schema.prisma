@@ -79,3 +79,13 @@ model AutomationExecution {
   startedAt      DateTime @default(now())
   finishedAt     DateTime?
 }
+
+model WebhookNonce {
+  nonce     String   @id
+  source    String
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+
+  @@index([expiresAt])
+}
+
