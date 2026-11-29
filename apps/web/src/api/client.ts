@@ -84,7 +84,7 @@ export const api = {
     }),
 
   deleteSchedule: (id: string) =>
-    request<{ success: boolean; id: string }>(`/schedules/${encodeURIComponent(id)}`, {
+    request<null>(`/schedules/${encodeURIComponent(id)}`, {
       method: "DELETE"
     }),
 
