@@ -88,7 +88,7 @@ export class OpenAiTextAdapter {
     fetchFn?: FetchLike;
   }) {
     this.baseUrl = options?.baseUrl || "https://api.openai.com/v1/chat/completions";
-    this.model = options?.model || "gpt-4o-mini";
+    this.model = options?.model || "gpt-5-mini";
     this.timeoutMs = options?.timeoutMs ?? 25000;
     this.maxRetries = options?.maxRetries ?? 1;
     this.fetchFn = options?.fetchFn || fetch;
@@ -109,8 +109,7 @@ export class OpenAiTextAdapter {
         },
         body: JSON.stringify({
           model: this.model,
-          temperature: 0.7,
-          max_tokens: 1200,
+          max_completion_tokens: 1200,
           response_format: { type: "json_object" },
           messages: [
             { role: "system", content: prompts.systemPrompt },
@@ -165,7 +164,7 @@ export class GeminiImageAdapter {
     maxRetries?: number;
     fetchFn?: FetchLike;
   }) {
-    this.model = options?.model || "gemini-2.0-flash";
+    this.model = options?.model || "gemini-3.1-flash-image";
     this.baseUrl =
       options?.baseUrl ||
       `https://generativelanguage.googleapis.com/v1beta/models/${this.model}:generateContent`;

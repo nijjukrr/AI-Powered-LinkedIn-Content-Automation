@@ -250,6 +250,59 @@ describe("M3 Free Entitlement Concurrency & Refund Policy", () => {
       EntitlementError
     );
   });
+
+  it("reconciles expired stale RESERVED leases without refunding active in-lease jobs or completed jobs", async () => {
+    const prisma = createMockM3Prisma();
+    const entitlement = new EntitlementService(prisma);
+
+    // 1. Create active in-lease job -> must NOT be refunded
+    const activeJob = await prisma.generationJob.create({
+      data: {
+        userId: "user_stale",
+        idempotencyKey: "idem_active",
+        correlationId: "corr_active",
+        executionMode: "PLATFORM_FREE",
+        status: "DISPATCHED",
+        topic: "Active Job",
+        reservedUntil: new Date(Date.now() + 5 * 60 * 1000) // 5m remaining
+      }
+    });
+    await entitlement.reserveForJob("user_stale", activeJob.id);
+    const activeCheck = await entitlement.getOrCreateEntitlement("user_stale");
+    assert.equal(activeCheck.status, "RESERVED");
+    assert.equal(activeCheck.reservedJobId, activeJob.id);
+
+    // 2. Expire lease -> reconcileStaleReservation marks job FAILED and refunds entitlement to AVAILABLE
+    await prisma.generationJob.update({
+      where: { id: activeJob.id },
+      data: { reservedUntil: new Date(Date.now() - 60 * 1000) }
+    });
+    const reconciled = await entitlement.getOrCreateEntitlement("user_stale");
+    assert.equal(reconciled.status, "AVAILABLE");
+    assert.equal(reconciled.reservedJobId, null);
+    const updatedJob = await prisma.generationJob.findUnique({ where: { id: activeJob.id } });
+    assert.equal(updatedJob.status, "FAILED");
+
+    // 3. Catch-up: COMPLETED job with RESERVED entitlement reconciles to CONSUMED
+    const doneJob = await prisma.generationJob.create({
+      data: {
+        userId: "user_stale",
+        idempotencyKey: "idem_done",
+        correlationId: "corr_done",
+        executionMode: "PLATFORM_FREE",
+        status: "DISPATCHED",
+        topic: "Done Job",
+        reservedUntil: new Date(Date.now() + 60 * 1000)
+      }
+    });
+    await entitlement.reserveForJob("user_stale", doneJob.id);
+    await prisma.generationJob.update({
+      where: { id: doneJob.id },
+      data: { status: "COMPLETED", completedAt: new Date() }
+    });
+    const caughtUp = await entitlement.getOrCreateEntitlement("user_stale");
+    assert.equal(caughtUp.status, "CONSUMED");
+  });
 });
 
 describe("M3 GenerationService: BYOK, Idempotency, Partial Failure, Retry & Tenant Isolation", () => {

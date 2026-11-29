@@ -94,12 +94,16 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
   it("OpenAiTextAdapter parses valid completion and masks keys", async () => {
     assert.equal(maskApiKey("sk-proj-1234567890abcdef"), "sk-p...cdef");
 
+    let capturedUrl = "";
+    let capturedBody: any = null;
     const adapter = new OpenAiTextAdapter({
       maxRetries: 0,
-      fetchFn: async () =>
-        new Response(
+      fetchFn: async (url, init) => {
+        capturedUrl = url;
+        capturedBody = JSON.parse(String(init?.body || "{}"));
+        return new Response(
           JSON.stringify({
-            model: "gpt-4o-mini",
+            model: "gpt-5-mini",
             usage: { total_tokens: 240 },
             choices: [
               {
@@ -116,11 +120,16 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
             ]
           }),
           { status: 200 }
-        )
+        );
+      }
     });
 
     const prompts = buildGenerationPrompts({ topic: "Structured AI" });
     const res = await adapter.generatePost("sk-test-valid-key-1234", prompts);
+    assert.equal(capturedUrl, "https://api.openai.com/v1/chat/completions");
+    assert.equal(capturedBody.model, "gpt-5-mini");
+    assert.equal(capturedBody.max_completion_tokens, 1200);
+    assert.equal(capturedBody.max_tokens, undefined);
     assert.equal(res.post.title, "Structured AI Workflows");
     assert.equal(res.tokensUsed, 240);
   });
@@ -166,11 +175,17 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
     await assert.rejects(() => empty.generatePost("sk-valid-key-1234", prompts), AiProviderError);
   });
 
-  it("GeminiImageAdapter extracts and validates PNG inlineData and rejects invalid image bytes", async () => {
+  it("GeminiImageAdapter calls gemini-3.1-flash-image, extracts PNG inlineData, and handles 400/401/429/500/timeout/missing-image", async () => {
+    let capturedUrl = "";
+    let capturedHeaders: any = null;
+    let capturedBody: any = null;
     const adapter = new GeminiImageAdapter({
       maxRetries: 0,
-      fetchFn: async () =>
-        new Response(
+      fetchFn: async (url, init) => {
+        capturedUrl = url;
+        capturedHeaders = init?.headers;
+        capturedBody = JSON.parse(String(init?.body || "{}"));
+        return new Response(
           JSON.stringify({
             candidates: [
               {
@@ -188,13 +203,56 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
             ]
           }),
           { status: 200 }
-        )
+        );
+      }
     });
 
     const img = await adapter.generateImage("AIza-valid-gemini-key-1234", "Editorial diagram");
+    assert.equal(
+      capturedUrl,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image:generateContent"
+    );
+    assert.equal(capturedHeaders["x-goog-api-key"], "AIza-valid-gemini-key-1234");
+    assert.deepEqual(capturedBody.generationConfig.responseModalities, ["TEXT", "IMAGE"]);
     assert.equal(img.meta.mimeType, "image/png");
     assert.equal(img.meta.width, 1);
     assert.equal(img.meta.height, 1);
+
+    for (const status of [400, 401, 429, 500]) {
+      const errAdapter = new GeminiImageAdapter({
+        maxRetries: 0,
+        fetchFn: async () => new Response("{}", { status })
+      });
+      await assert.rejects(
+        () => errAdapter.generateImage("AIza-valid-gemini-key-1234", "Err"),
+        (e: any) => e instanceof AiProviderError && e.status === status
+      );
+    }
+
+    const timeoutAdapter = new GeminiImageAdapter({
+      maxRetries: 0,
+      fetchFn: async () => {
+        const err = new Error("aborted");
+        err.name = "AbortError";
+        throw err;
+      }
+    });
+    await assert.rejects(
+      () => timeoutAdapter.generateImage("AIza-valid-gemini-key-1234", "Timeout"),
+      (e: any) => e instanceof AiProviderError && e.status === 504
+    );
+
+    const missingInlineAdapter = new GeminiImageAdapter({
+      maxRetries: 0,
+      fetchFn: async () =>
+        new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: "No image" }] } }] }), {
+          status: 200
+        })
+    });
+    await assert.rejects(
+      () => missingInlineAdapter.generateImage("AIza-valid-gemini-key-1234", "Missing"),
+      (e: any) => e instanceof AiProviderError && e.status === 502
+    );
 
     const badBytesAdapter = new GeminiImageAdapter({
       maxRetries: 0,
@@ -232,6 +290,32 @@ describe("M3 StorageService & Image Validation", () => {
       () => new StorageService({ s3Config: null, allowLocalFallback: false }),
       StorageConfigurationError
     );
+  });
+
+  it("configures Neon S3Client with forcePathStyle and requestChecksumCalculation=WHEN_REQUIRED for presigned PUT URLs", async () => {
+    const storage = new StorageService({
+      s3Config: {
+        endpoint: "https://br-spring-silence-bey8qe5h.storage.c-9.us-east-2.aws.neon.tech",
+        region: "us-east-2",
+        accessKeyId: "nak_test_access_key",
+        secretAccessKey: "test_secret_access_key_placeholder",
+        bucketName: "linkedin-studio-media"
+      }
+    });
+
+    const summary = storage.getS3ClientOptionsSummary();
+    assert.equal(summary.configured, true);
+    assert.equal(summary.forcePathStyle, true);
+    assert.equal(summary.requestChecksumCalculation, "WHEN_REQUIRED");
+
+    const key = storage.buildObjectKey("user_1", "job_1", 1, "image/png");
+    const presignedPut = await storage.createPresignedUploadUrl(key, "image/png", 300);
+    assert.ok(
+      presignedPut.startsWith("https://br-spring-silence-bey8qe5h.storage.c-9.us-east-2.aws.neon.tech/linkedin-studio-media/generations/user_1/job_1/variation-1.png"),
+      `Expected path-style Neon S3 URL, got: ${presignedPut}`
+    );
+    assert.ok(presignedPut.includes("X-Amz-Expires=300"));
+    assert.ok(!presignedPut.includes("x-amz-sdk-checksum-algorithm"), "WHEN_REQUIRED must not inject default SDK checksum params into presigned URL");
   });
 
   it("validates PNG magic bytes, rejects oversized/corrupted buffers, and stores/deletes in isolated dev storage", async () => {

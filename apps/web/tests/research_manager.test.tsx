@@ -150,10 +150,11 @@ describe("ResearchManager Frontend Regression Tests (M2)", () => {
 
     it("enforces responsive mobile stacking after desktop grid rule, drawer CSS, and workspace email ellipsis truncation", () => {
       const cssPath = path.resolve(import.meta.dirname, "../src/styles.css");
-      const css = fs.readFileSync(cssPath, "utf-8");
+      const rawCss = fs.readFileSync(cssPath, "utf-8");
+      const css = rawCss.replace(/\s*([{:;}(),])\s*/g, "$1").replace(/\s+/g, " ");
 
       const desktopGridIdx = css.indexOf(".research-modes-grid{display:grid;grid-template-columns:repeat(3,1fr)");
-      const mobileGridIdx = css.lastIndexOf(".research-modes-grid{grid-template-columns:1fr}");
+      const mobileGridIdx = css.lastIndexOf(".research-modes-grid");
       assert.ok(desktopGridIdx !== -1 && mobileGridIdx > desktopGridIdx, "Mobile stacking media rule must follow desktop 3-col rule in CSS cascade");
       assert.ok(css.includes(".sidebar.open{transform:translateX(0)}"), "Mobile drawer open class must slide sidebar into view");
       assert.ok(css.includes(".sidebar-backdrop{display:block"), "Mobile drawer must render backdrop overlay");

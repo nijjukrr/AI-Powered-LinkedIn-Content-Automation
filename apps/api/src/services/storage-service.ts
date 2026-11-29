@@ -196,6 +196,7 @@ export class StorageService {
         endpoint: this.s3Config.endpoint,
         region: this.s3Config.region,
         forcePathStyle: true,
+        requestChecksumCalculation: "WHEN_REQUIRED",
         credentials: {
           accessKeyId: this.s3Config.accessKeyId,
           secretAccessKey: this.s3Config.secretAccessKey
@@ -210,6 +211,28 @@ export class StorageService {
 
   public isS3Configured(): boolean {
     return Boolean(this.s3Client && this.s3Config);
+  }
+
+  /**
+   * Returns non-secret S3 client configuration metadata for diagnostics and tests.
+   */
+  public getS3ClientOptionsSummary(): {
+    configured: boolean;
+    endpoint?: string;
+    region?: string;
+    bucketName?: string;
+    forcePathStyle?: boolean;
+    requestChecksumCalculation?: string;
+  } {
+    if (!this.s3Config) return { configured: false };
+    return {
+      configured: true,
+      endpoint: this.s3Config.endpoint,
+      region: this.s3Config.region,
+      bucketName: this.s3Config.bucketName,
+      forcePathStyle: true,
+      requestChecksumCalculation: "WHEN_REQUIRED"
+    };
   }
 
   public buildObjectKey(

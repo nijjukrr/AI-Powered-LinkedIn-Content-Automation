@@ -384,7 +384,7 @@ export class GenerationService {
             userId,
             jobId,
             provider: "OPENAI",
-            model: "gpt-4o-mini",
+            model: "gpt-5-mini",
             operation: "TEXT",
             executionMode: "BYOK",
             status: "FAILED"
@@ -469,7 +469,7 @@ export class GenerationService {
             userId,
             jobId,
             provider: "GEMINI",
-            model: "gemini-2.0-flash",
+            model: "gemini-3.1-flash-image",
             operation: "IMAGE",
             executionMode: "BYOK",
             status: "FAILED"
@@ -519,6 +519,10 @@ export class GenerationService {
     }
     if (payload.correlationId && payload.correlationId !== job.correlationId) {
       throw new GenerationError("Correlation ID mismatch", 403);
+    }
+    // Idempotent guard: prevent duplicate image verification or duplicate consumption on already-completed job
+    if (job.status === "COMPLETED") {
+      return job;
     }
 
     if (payload.event === "generation.failed") {
@@ -587,6 +591,10 @@ export class GenerationService {
     // Verify each of the 2 predetermined image objects in StorageService
     let readyCount = 0;
     for (const imgRow of job.images) {
+      if (imgRow.status === "READY") {
+        readyCount++;
+        continue;
+      }
       const callbackImg = payload.images?.find((i) => i.variationIndex === imgRow.variationIndex);
       if (callbackImg?.status === "FAILED") {
         await this.prisma.generatedImage.update({
