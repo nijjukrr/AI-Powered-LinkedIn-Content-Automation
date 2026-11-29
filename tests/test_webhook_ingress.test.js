@@ -3,247 +3,176 @@ import { describe, it } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import vm from "node:vm";
-import { createRequire } from "node:module";
+import request from "supertest";
 
-const require = createRequire(import.meta.url);
-const WORKFLOW_PATH = path.resolve("workflows", "webhook_ingress_verifier.json");
+process.env.JWT_SECRET = process.env.JWT_SECRET || "ci-only-secret-that-is-longer-than-thirty-two-characters";
+process.env.N8N_WEBHOOK_SECRET = process.env.N8N_WEBHOOK_SECRET || "ci-only-webhook-secret-at-least-thirty-two-characters";
 
-describe("n8n Webhook Ingress Verifier (Receiver-Side Security Automation)", () => {
-  const workflowRaw = fs.readFileSync(WORKFLOW_PATH, "utf8");
-  const workflow = JSON.parse(workflowRaw);
-  const verifyNode = workflow.nodes.find((n) => n.name === "Verify HMAC & Timestamp");
+import app from "../apps/api/dist/app.js";
 
-  assert.ok(verifyNode, "Verify HMAC & Timestamp node must exist in workflow");
-  const jsCode = verifyNode.parameters.jsCode;
-  assert.ok(jsCode && jsCode.length > 50, "Node jsCode must contain verification script");
+const INGRESS_WORKFLOW_PATH = path.resolve("workflows", "webhook_ingress_verifier.json");
+const PERSONAL_WORKFLOW_PATH = path.resolve("workflows", "linkedin_content_automation.json");
 
-  function runCodeNode({ inputJson, env }) {
-    const sandbox = {
-      $input: {
-        first: () => ({ json: inputJson })
-      },
-      $env: env,
-      require,
-      Buffer
-    };
-    vm.createContext(sandbox);
-    return vm.runInContext(`(() => { ${jsCode} })()`, sandbox);
-  }
+describe("M1 Security Architecture: n8n Cloud Ingress & Express Callback Boundary", () => {
+  const secret = process.env.N8N_WEBHOOK_SECRET;
 
-  const testSecret = "test-secret-that-is-at-least-thirty-two-chars-long";
-  const defaultEnv = {
-    N8N_WEBHOOK_SECRET: testSecret,
-    N8N_ALLOWED_KEY_IDS: "primary,backup-2026"
-  };
+  describe("1. n8n Cloud Ingress Workflow Structural Verification", () => {
+    it("validates workflow JSON structure and ensures cloud compatibility", () => {
+      const raw = fs.readFileSync(INGRESS_WORKFLOW_PATH, "utf8");
+      const wf = JSON.parse(raw);
 
-  it("successfully verifies valid HMAC-SHA256 signature and fresh timestamp", () => {
-    const rawBody = JSON.stringify({ event: "schedule.trigger", scheduleId: "sched-123" });
-    const now = Date.now().toString();
-    const nonce = crypto.randomUUID();
-    const canonical = `${now}.${nonce}.${rawBody}`;
-    const signature = crypto.createHmac("sha256", testSecret).update(canonical, "utf8").digest("hex");
+      assert.equal(wf.name, "LinkedIn AI Studio - Webhook Ingress Verifier");
+      assert.equal(wf.active, false);
 
-    const result = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": signature,
-          "x-request-timestamp": now,
-          "x-nonce": nonce,
-          "x-key-id": "primary"
-        },
-        rawBody,
-        body: JSON.parse(rawBody)
-      },
-      env: defaultEnv
+      const webhookNode = wf.nodes.find((n) => n.name === "Webhook Ingress Trigger");
+      assert.ok(webhookNode, "Webhook Ingress Trigger node must exist");
+      assert.equal(webhookNode.parameters.authentication, "headerAuth");
+      assert.ok(webhookNode.credentials?.httpHeaderAuth, "Webhook must use Header Auth credential");
+
+      const cryptoNode = wf.nodes.find((n) => n.name === "Native HMAC Compute");
+      assert.ok(cryptoNode, "Native HMAC Compute node must exist");
+      assert.equal(cryptoNode.type, "n8n-nodes-base.crypto");
+      assert.equal(cryptoNode.parameters.action, "hmac");
+      assert.equal(cryptoNode.parameters.type, "sha256");
+
+      // Verify no direct database nodes exist in the cloud workflow
+      const pgNodes = wf.nodes.filter((n) => n.type.includes("postgres"));
+      assert.equal(pgNodes.length, 0, "n8n Cloud workflow must not contain direct PostgreSQL nodes");
+
+      // Verify no hardcoded secrets exist in JSON
+      const jsonStr = JSON.stringify(wf);
+      assert.ok(!jsonStr.includes(secret), "Workflow JSON must never contain raw secrets");
     });
 
-    assert.equal(result.length, 1);
-    const item = result[0].json;
-    assert.equal(item.verified, true);
-    assert.equal(item.keyId, "primary");
-    assert.equal(item.nonce, nonce);
-    assert.equal(item.payload.scheduleId, "sched-123");
-    // Ensure secret is never exposed in output
-    assert.equal(item.secret, undefined);
-    assert.equal(item.N8N_WEBHOOK_SECRET, undefined);
+    it("verifies the original 15-node personal workflow remains completely unchanged (Regression)", () => {
+      const raw = fs.readFileSync(PERSONAL_WORKFLOW_PATH, "utf8");
+      const wf = JSON.parse(raw);
+
+      assert.equal(wf.name, "AI-Powered LinkedIn Content Automation");
+      assert.equal(wf.nodes.length, 15, "Original workflow must retain exactly 15 nodes");
+      assert.equal(wf.active, false);
+      const scheduleNode = wf.nodes.find((n) => n.type === "n8n-nodes-base.scheduleTrigger");
+      assert.ok(scheduleNode, "Schedule Trigger must be present");
+    });
   });
 
-  it("rejects request if payload is tampered by even a single character (HTTP 403)", () => {
-    const rawBody = JSON.stringify({ event: "schedule.trigger", scheduleId: "sched-123" });
-    const tamperedBody = JSON.stringify({ event: "schedule.trigger", scheduleId: "sched-999" });
-    const now = Date.now().toString();
-    const nonce = crypto.randomUUID();
-    const canonical = `${now}.${nonce}.${rawBody}`;
-    const signature = crypto.createHmac("sha256", testSecret).update(canonical, "utf8").digest("hex");
+  describe("2. Express Inbound Callback Security (POST /api/webhooks/n8n/callback)", () => {
+    function createSignedHeaders(rawBody, options = {}) {
+      const now = (options.timestamp ?? Date.now()).toString();
+      const nonce = options.nonce ?? crypto.randomUUID();
+      const key = options.secret ?? secret;
+      const canonical = `${now}.${nonce}.${rawBody}`;
+      const signature = crypto.createHmac("sha256", key).update(canonical, "utf8").digest("hex");
 
-    const result = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": signature,
-          "x-request-timestamp": now,
-          "x-nonce": nonce,
-          "x-key-id": "primary"
-        },
-        rawBody: tamperedBody,
-        body: JSON.parse(tamperedBody)
-      },
-      env: defaultEnv
-    });
-
-    assert.equal(result[0].json.verified, false);
-    assert.equal(result[0].json.errorStatus, 403);
-    assert.ok(result[0].json.errorMessage.includes("Invalid webhook HMAC signature"));
-  });
-
-  it("rejects expired timestamps older than 300 seconds (HTTP 401)", () => {
-    const rawBody = JSON.stringify({ test: "expired" });
-    const expiredTimestamp = (Date.now() - 301000).toString(); // 301s ago
-    const nonce = crypto.randomUUID();
-    const canonical = `${expiredTimestamp}.${nonce}.${rawBody}`;
-    const signature = crypto.createHmac("sha256", testSecret).update(canonical, "utf8").digest("hex");
-
-    const result = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": signature,
-          "x-request-timestamp": expiredTimestamp,
-          "x-nonce": nonce
-        },
-        rawBody
-      },
-      env: defaultEnv
-    });
-
-    assert.equal(result[0].json.verified, false);
-    assert.equal(result[0].json.errorStatus, 401);
-    assert.ok(result[0].json.errorMessage.includes("Timestamp expired"));
-  });
-
-  it("rejects future timestamps exceeding 300 seconds tolerance (HTTP 401)", () => {
-    const rawBody = JSON.stringify({ test: "future" });
-    const futureTimestamp = (Date.now() + 301000).toString(); // 301s in future
-    const nonce = crypto.randomUUID();
-    const canonical = `${futureTimestamp}.${nonce}.${rawBody}`;
-    const signature = crypto.createHmac("sha256", testSecret).update(canonical, "utf8").digest("hex");
-
-    const result = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": signature,
-          "x-request-timestamp": futureTimestamp,
-          "x-nonce": nonce
-        },
-        rawBody
-      },
-      env: defaultEnv
-    });
-
-    assert.equal(result[0].json.verified, false);
-    assert.equal(result[0].json.errorStatus, 401);
-    assert.ok(result[0].json.errorMessage.includes("clock skew exceeded"));
-  });
-
-  it("rejects requests missing signature or nonce headers (HTTP 401)", () => {
-    const resultNoSig = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-request-timestamp": Date.now().toString(),
-          "x-nonce": crypto.randomUUID()
-        },
-        rawBody: "{}"
-      },
-      env: defaultEnv
-    });
-    assert.equal(resultNoSig[0].json.verified, false);
-    assert.equal(resultNoSig[0].json.errorStatus, 401);
-
-    const resultNoNonce = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": "abcdef",
-          "x-request-timestamp": Date.now().toString()
-        },
-        rawBody: "{}"
-      },
-      env: defaultEnv
-    });
-    assert.equal(resultNoNonce[0].json.verified, false);
-    assert.equal(resultNoNonce[0].json.errorStatus, 401);
-  });
-
-  it("rejects unsupported key identifiers (HTTP 401)", () => {
-    const rawBody = "{}";
-    const now = Date.now().toString();
-    const nonce = crypto.randomUUID();
-    const canonical = `${now}.${nonce}.${rawBody}`;
-    const signature = crypto.createHmac("sha256", testSecret).update(canonical, "utf8").digest("hex");
-
-    const result = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": signature,
-          "x-request-timestamp": now,
-          "x-nonce": nonce,
-          "x-key-id": "untrusted-or-revoked-key"
-        },
-        rawBody
-      },
-      env: defaultEnv
-    });
-
-    assert.equal(result[0].json.verified, false);
-    assert.equal(result[0].json.errorStatus, 401);
-    assert.ok(result[0].json.errorMessage.includes("Unsupported or untrusted key identifier"));
-  });
-
-  it("fails closed with HTTP 500 if server webhook secret is unconfigured", () => {
-    const result = runCodeNode({
-      inputJson: {
-        headers: {
-          "x-signature-sha256": "a".repeat(64),
-          "x-request-timestamp": Date.now().toString(),
-          "x-nonce": crypto.randomUUID()
-        },
-        rawBody: "{}"
-      },
-      env: {}
-    });
-
-    assert.equal(result[0].json.verified, false);
-    assert.equal(result[0].json.errorStatus, 500);
-    assert.ok(result[0].json.errorMessage.includes("secret is unconfigured"));
-  });
-
-  it("verifies SQL deduplication logic rejects replayed nonces atomically", async () => {
-    const dbUrl = process.env.TEST_DATABASE_URL || process.env.DATABASE_URL;
-    if (!dbUrl) {
-      // Offline mode check
-      return;
+      return {
+        "content-type": "application/json",
+        "x-signature-sha256": options.signature ?? signature,
+        "x-request-timestamp": now,
+        "x-nonce": nonce,
+        ...(options.jobId ? { "x-job-id": options.jobId } : {})
+      };
     }
 
-    const { PrismaClient } = await import("@prisma/client");
-    const prisma = new PrismaClient({ datasourceUrl: dbUrl });
+    it("accepts valid signed callback and acknowledges durable jobId (HTTP 200)", async () => {
+      const payload = {
+        event: "draft.generated",
+        jobId: `job-${crypto.randomUUID()}`,
+        draft: {
+          title: "How to Build Software with Rigor",
+          content: "Automated pipelines require rigorous security boundaries."
+        }
+      };
+      const rawBody = JSON.stringify(payload);
+      const headers = createSignedHeaders(rawBody, { jobId: payload.jobId });
 
-    try {
-      const testNonce = `replay-test-${crypto.randomUUID()}`;
-      
-      // 1. First execution: should insert successfully
-      const firstResult = await prisma.$queryRawUnsafe(
-        `INSERT INTO "WebhookNonce" ("nonce", "source", "expiresAt", "createdAt") VALUES ($1, 'n8n_ingress', NOW() + INTERVAL '1 hour', NOW()) ON CONFLICT ("nonce") DO NOTHING RETURNING "nonce"`,
-        testNonce
-      );
-      assert.equal(firstResult.length, 1, "First nonce insertion must return the inserted nonce");
-      assert.equal(firstResult[0].nonce, testNonce);
+      const res = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .set(headers)
+        .send(payload);
 
-      // 2. Replay attempt: same nonce must return 0 rows (ON CONFLICT DO NOTHING)
-      const replayResult = await prisma.$queryRawUnsafe(
-        `INSERT INTO "WebhookNonce" ("nonce", "source", "expiresAt", "createdAt") VALUES ($1, 'n8n_ingress', NOW() + INTERVAL '1 hour', NOW()) ON CONFLICT ("nonce") DO NOTHING RETURNING "nonce"`,
-        testNonce
-      );
-      assert.equal(replayResult.length, 0, "Duplicate nonce attempt must return 0 rows, triggering HTTP 409");
-    } finally {
-      await prisma.$disconnect();
-    }
+      assert.equal(res.status, 200);
+      assert.equal(res.body.accepted, true);
+      assert.equal(res.body.jobId, payload.jobId);
+    });
+
+    it("rejects tampered raw request body by even one character (HTTP 401)", async () => {
+      const originalPayload = { event: "draft.generated", status: "SUCCESS" };
+      const rawBody = JSON.stringify(originalPayload);
+      const headers = createSignedHeaders(rawBody);
+
+      // Send tampered body with same signature
+      const tamperedPayload = { event: "draft.generated", status: "TAMPERED" };
+
+      const res = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .set(headers)
+        .send(tamperedPayload);
+
+      assert.equal(res.status, 401);
+      assert.ok(res.body.error.includes("Signature mismatch"));
+    });
+
+    it("rejects expired timestamp older than 300 seconds (HTTP 401)", async () => {
+      const payload = { test: "expired" };
+      const rawBody = JSON.stringify(payload);
+      const expiredTime = Date.now() - 305000; // 305 seconds ago
+      const headers = createSignedHeaders(rawBody, { timestamp: expiredTime });
+
+      const res = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .set(headers)
+        .send(payload);
+
+      assert.equal(res.status, 401);
+      assert.ok(res.body.error.includes("outside the allowed window"));
+    });
+
+    it("rejects future timestamp exceeding 300 seconds skew (HTTP 401)", async () => {
+      const payload = { test: "future" };
+      const rawBody = JSON.stringify(payload);
+      const futureTime = Date.now() + 305000; // 305 seconds in future
+      const headers = createSignedHeaders(rawBody, { timestamp: futureTime });
+
+      const res = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .set(headers)
+        .send(payload);
+
+      assert.equal(res.status, 401);
+      assert.ok(res.body.error.includes("outside the allowed window"));
+    });
+
+    it("rejects requests missing required security headers (HTTP 401)", async () => {
+      const res = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .send({ test: "no-headers" });
+
+      assert.equal(res.status, 401);
+      assert.ok(res.body.error.includes("Missing required security headers"));
+    });
+
+    it("rejects replayed nonce requests atomically (HTTP 409)", async () => {
+      const payload = { event: "draft.generated", data: "replay-check" };
+      const rawBody = JSON.stringify(payload);
+      const reusedNonce = `nonce-replay-${crypto.randomUUID()}`;
+      const headers = createSignedHeaders(rawBody, { nonce: reusedNonce });
+
+      // First delivery: should succeed
+      const res1 = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .set(headers)
+        .send(payload);
+
+      assert.equal(res1.status, 200);
+
+      // Replay attempt with exact same nonce: must be rejected with 409 Conflict
+      const res2 = await request(app)
+        .post("/api/webhooks/n8n/callback")
+        .set(headers)
+        .send(payload);
+
+      assert.equal(res2.status, 409);
+      assert.ok(res2.body.error.includes("replay attempt detected"));
+    });
   });
 });

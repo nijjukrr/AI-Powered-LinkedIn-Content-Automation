@@ -8,7 +8,7 @@ import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CronExpressionParser } from "cron-parser";
 import { getJwtSecret, getClientOrigin, getWebhookConfig } from "./config/env.js";
-import { signWebhookPayload } from "./utils/webhook-signer.js";
+import { signWebhookPayload, verifyWebhookSignature } from "./utils/webhook-signer.js";
 import { validateOutboundUrl, safeFetch, SSRFProtectionError } from "./utils/ssrf.js";
 import { NonceService } from "./services/nonce-service.js";
 import { authRateLimiter, triggerRateLimiter } from "./middleware/rate-limiter.js";
@@ -25,7 +25,12 @@ app.use(cors({
   credentials: true
 }));
 app.use(cookieParser());
-app.use(express.json({ limit: "1mb" }));
+app.use(express.json({
+  limit: "1mb",
+  verify: (req, _res, buf) => {
+    (req as any).rawBody = buf.toString("utf8");
+  }
+}));
 
 // CSRF Protection Middleware for state-changing requests using cookie authentication
 const csrfProtection: RequestHandler = (req, res, next) => {
@@ -309,8 +314,10 @@ app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res
     });
     if (!schedule) return res.status(404).json({ error: "Enabled schedule not found" });
 
+    const jobId = crypto.randomUUID();
     const rawPayload = JSON.stringify({
       source: "linkedin-studio",
+      jobId,
       event: "schedule.manual_trigger",
       schedule: {
         id: schedule.id,
@@ -346,7 +353,11 @@ app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res
           "x-request-timestamp": signed.headers["x-request-timestamp"],
           "x-nonce": signed.headers["x-nonce"],
           "x-signature-sha256": signed.headers["x-signature-sha256"],
-          "x-key-id": "primary"
+          "x-key-id": "primary",
+          "x-job-id": jobId,
+          // Support n8n Webhook Header Auth
+          "authorization": `Bearer ${webhookConfig.webhookSecret}`,
+          "x-webhook-token": webhookConfig.webhookSecret
         },
         body: rawPayload
       },
@@ -361,6 +372,7 @@ app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res
 
     return res.status(202).json({
       accepted: true,
+      jobId,
       scheduleId: schedule.id,
       publishingMode: schedule.publishingMode,
       message: "Execution request accepted by n8n"
@@ -371,6 +383,71 @@ app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res
     }
     return next(error);
   }
+});
+
+/**
+ * Inbound Webhook Callback from n8n Cloud (n8n -> Express)
+ *
+ * Verifies exact raw request body bytes, timestamp freshness (< 300s),
+ * HMAC-SHA256 signature, and persistent atomic nonce replay prevention in PostgreSQL.
+ * Keeps user credentials, database records, and publishing actions inside Express.
+ */
+app.post("/api/webhooks/n8n/callback", async (req, res, next) => {
+  const webhookSecret = process.env.N8N_WEBHOOK_SECRET?.trim();
+  if (!webhookSecret || webhookSecret.length < 32) {
+    return res.status(503).json({ error: "n8n webhook verification is not configured or secret is invalid" });
+  }
+
+  const signature = req.header("x-signature-sha256");
+  const timestampHeader = req.header("x-request-timestamp");
+  const nonce = req.header("x-nonce");
+  const jobId = req.header("x-job-id") || req.body?.jobId;
+
+  // 1. Validate required security headers
+  if (!signature || !timestampHeader || !nonce) {
+    return res.status(401).json({
+      error: "Missing required security headers (x-signature-sha256, x-request-timestamp, x-nonce)"
+    });
+  }
+
+  const timestamp = parseInt(timestampHeader, 10);
+  if (Number.isNaN(timestamp)) {
+    return res.status(401).json({ error: "Malformed x-request-timestamp header" });
+  }
+
+  // 2. Exact raw body captured by express.json({ verify: ... })
+  const rawBody = (req as any).rawBody || (typeof req.body === "string" ? req.body : JSON.stringify(req.body || {}));
+
+  // 3. Constant-time signature and timestamp validation
+  const verification = verifyWebhookSignature({
+    rawBody,
+    signature,
+    timestamp,
+    nonce,
+    secret: webhookSecret,
+    maxAgeMs: 5 * 60 * 1000
+  });
+
+  if (!verification.isValid) {
+    return res.status(401).json({ error: verification.reason || "Invalid webhook signature or expired timestamp" });
+  }
+
+  // 4. Persistent atomic replay prevention in PostgreSQL
+  try {
+    const nonceResult = await nonceService.recordAndVerifyNonce(nonce, "n8n_callback");
+    if (!nonceResult.valid) {
+      return res.status(409).json({ error: nonceResult.reason || "Duplicate or replayed webhook nonce" });
+    }
+  } catch (nonceErr) {
+    return res.status(503).json({ error: "Replay validation failed due to database unavailability" });
+  }
+
+  // 5. Durable job acknowledgement without secret leakage
+  return res.status(200).json({
+    accepted: true,
+    jobId: jobId ?? null,
+    message: "Callback verified and accepted successfully"
+  });
 });
 
 app.use((_req, res) => {
