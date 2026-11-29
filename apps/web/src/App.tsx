@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 
 type Health = "checking" | "online" | "offline";
+type PublishingMode = "AUTO_PUBLISH" | "REQUIRE_APPROVAL";
 
 const recentPosts = [
   { title: "Your portfolio is not a collection of certificates", date: "Today · 9:30 AM", status: "Draft", tone: "draft", reach: "—" },
@@ -18,6 +19,9 @@ function App() {
   const [topic, setTopic] = useState("");
   const [generating, setGenerating] = useState(false);
   const [message, setMessage] = useState("");
+  const [publishingMode, setPublishingMode] = useState<PublishingMode>("REQUIRE_APPROVAL");
+  const [scheduleName, setScheduleName] = useState("Weekday career posts");
+  const [scheduleTime, setScheduleTime] = useState("09:00");
 
   useEffect(() => {
     fetch("/api/health")
@@ -107,9 +111,20 @@ function App() {
             </div>
             <div className="panel workflow-panel">
               <div className="panel-heading"><div><div className="eyebrow">AUTOMATION</div><h2>Your workflow</h2><p>Your n8n engine, connected to your workspace.</p></div><div className="n8n-mark">n8n</div></div>
-              <div className="workflow-visual"><div className="flow-node"><div className="flow-icon purple"><CalendarDays size={17}/></div><div><b>Schedule trigger</b><small>Starts your workflow</small></div><span className="mini-check">✓</span></div><div className="flow-connector"/><div className="flow-node"><div className="flow-icon blue"><WandSparkles size={17}/></div><div><b>AI content generation</b><small>Copy, image & hashtags</small></div><span className="mini-check">✓</span></div><div className="flow-connector"/><div className="flow-node"><div className="flow-icon orange"><Send size={17}/></div><div><b>LinkedIn publishing</b><small>Approval recommended</small></div><span className="mini-pending">○</span></div></div>
+              <div className="workflow-visual"><div className="flow-node"><div className="flow-icon purple"><CalendarDays size={17}/></div><div><b>Schedule trigger</b><small>Starts your workflow</small></div><span className="mini-check">✓</span></div><div className="flow-connector"/><div className="flow-node"><div className="flow-icon blue"><WandSparkles size={17}/></div><div><b>AI content generation</b><small>Copy, image & hashtags</small></div><span className="mini-check">✓</span></div><div className="flow-connector"/><div className="flow-node"><div className="flow-icon orange"><Send size={17}/></div><div><b>LinkedIn publishing</b><small>{publishingMode === "AUTO_PUBLISH" ? "Automatic publishing selected" : "Approval required per schedule"}</small></div><span className="mini-pending">○</span></div></div>
               <div className="workflow-footer"><span><span className="status-dot online"/> Workflow configured separately in n8n</span><button className="text-button">View setup ↗</button></div>
             </div>
+          </section>
+
+          <section className="panel schedule-panel">
+            <div className="posts-header"><div><div className="eyebrow">PUBLISHING PREFERENCES</div><h2>Create a schedule</h2><p className="schedule-description">Choose what happens after each scheduled post is generated.</p></div><CalendarDays size={20}/></div>
+            <div className="schedule-fields"><label>Schedule name<input value={scheduleName} onChange={(event) => setScheduleName(event.target.value)} /></label><label>Publish time<input type="time" value={scheduleTime} onChange={(event) => setScheduleTime(event.target.value)} /></label></div>
+            <div className="mode-heading">AFTER CONTENT GENERATION</div>
+            <div className="mode-options">
+              <button className={`mode-option ${publishingMode === "AUTO_PUBLISH" ? "selected" : ""}`} onClick={() => setPublishingMode("AUTO_PUBLISH")}><span className="mode-icon auto"><Zap size={17}/></span><span><b>Publish automatically</b><small>Publish to LinkedIn when the scheduled content is ready.</small></span><span className="mode-radio">{publishingMode === "AUTO_PUBLISH" ? "●" : "○"}</span></button>
+              <button className={`mode-option ${publishingMode === "REQUIRE_APPROVAL" ? "selected" : ""}`} onClick={() => setPublishingMode("REQUIRE_APPROVAL")}><span className="mode-icon approve"><Activity size={17}/></span><span><b>Ask me before publishing</b><small>Save as pending approval and notify you to review it first.</small></span><span className="mode-radio">{publishingMode === "REQUIRE_APPROVAL" ? "●" : "○"}</span></button>
+            </div>
+            <div className="schedule-actions"><span>Selected: <b>{publishingMode === "AUTO_PUBLISH" ? "Automatic publishing" : "Approval required"}</b></span><button className="primary" onClick={() => setMessage("Schedule preference is a UI preview. Backend schedule persistence is the next implementation step.")}>Save schedule settings <Plus size={15}/></button></div>
           </section>
 
           <section className="panel posts-panel">
