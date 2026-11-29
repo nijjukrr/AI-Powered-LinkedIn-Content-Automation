@@ -22,15 +22,29 @@ enum PublishingMode {
   REQUIRE_APPROVAL
 }
 
+enum ResearchMode {
+  AUTO
+  MANUAL
+  COMBINED
+}
+
+enum ResearchStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+}
+
 model User {
-  id           String     @id @default(cuid())
-  email        String     @unique
-  passwordHash String
-  displayName  String?
-  posts        Post[]
-  schedules    PublishingSchedule[]
-  createdAt    DateTime   @default(now())
-  updatedAt    DateTime   @updatedAt
+  id               String               @id @default(cuid())
+  email            String               @unique
+  passwordHash     String
+  displayName      String?
+  posts            Post[]
+  schedules        PublishingSchedule[]
+  researchSessions ResearchSession[]
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
 }
 
 model Post {
@@ -88,4 +102,40 @@ model WebhookNonce {
 
   @@index([expiresAt])
 }
+
+model ResearchSession {
+  id        String          @id @default(cuid())
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  topic     String
+  mode      ResearchMode    @default(AUTO)
+  status    ResearchStatus  @default(PENDING)
+  summary   String?         @db.Text
+  findings  Json?
+  error     String?         @db.Text
+  sources   ResearchSource[]
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  @@index([userId, createdAt])
+  @@index([status])
+}
+
+model ResearchSource {
+  id               String          @id @default(cuid())
+  sessionId        String
+  session          ResearchSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  title            String?
+  url              String          @db.Text
+  finalUrl         String?         @db.Text
+  siteName         String?
+  snippet          String?         @db.Text
+  extractedContent String?         @db.Text
+  summary          String?         @db.Text
+  retrievedAt      DateTime        @default(now())
+
+  @@index([sessionId])
+  @@index([url])
+}
+
 

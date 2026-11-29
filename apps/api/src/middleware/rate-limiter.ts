@@ -115,3 +115,14 @@ export const generalApiRateLimiter = createRateLimiter({
   windowMs: 15 * 60 * 1000,
   maxRequests: 100
 });
+
+// 4. Research Rate Limiter: 10 minutes window, 30 requests per authenticated user
+export const researchRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 30,
+  keyGenerator: (req: Request) => {
+    const userId = (req.res?.locals?.userId as string) ?? req.ip ?? "anonymous";
+    return `research:${userId}`;
+  },
+  message: "Rate limit exceeded for research queries. Please wait a few moments before trying again."
+});

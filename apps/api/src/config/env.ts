@@ -134,3 +134,15 @@ export const getWebhookConfig = (): WebhookConfig => {
     webhookSecret
   };
 };
+
+/**
+ * Retrieves the TinyFish API key from environment variables.
+ * Fails closed if missing or empty.
+ */
+export const getTinyFishApiKey = (): string => {
+  const apiKey = process.env.TINYFISH_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error("TINYFISH_API_KEY is not configured in environment");
+  }
+  return apiKey;
+};

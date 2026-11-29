@@ -1,5 +1,8 @@
 export type PublishingMode = "AUTO_PUBLISH" | "REQUIRE_APPROVAL";
 
+export type ResearchMode = "AUTO" | "MANUAL" | "COMBINED";
+export type ResearchStatus = "PENDING" | "IN_PROGRESS" | "COMPLETED" | "FAILED";
+
 export interface User {
   id: string;
   email: string;
@@ -37,6 +40,46 @@ export interface ScheduleUpdateInput {
   cronExpression?: string;
   enabled?: boolean;
   publishingMode?: PublishingMode;
+}
+
+export interface ResearchSource {
+  id: string;
+  sessionId: string;
+  url: string;
+  title: string | null;
+  siteName: string | null;
+  snippet: string | null;
+  extractedContent: string | null;
+  summary: string | null;
+  retrievalStatus: string;
+  errorMessage?: string | null;
+  createdAt: string;
+}
+
+export interface ResearchSession {
+  id: string;
+  userId: string;
+  topic: string | null;
+  mode: ResearchMode;
+  purpose: string | null;
+  status: ResearchStatus;
+  summary: string | null;
+  error?: string | null;
+  metadata?: Record<string, unknown> | null;
+  createdAt: string;
+  updatedAt: string;
+  sources?: ResearchSource[];
+  _count?: {
+    sources: number;
+  };
+}
+
+export interface ResearchCreateInput {
+  topic?: string;
+  mode: ResearchMode;
+  urls?: string[];
+  purpose?: string;
+  maxResults?: number;
 }
 
 export class ApiError extends Error {

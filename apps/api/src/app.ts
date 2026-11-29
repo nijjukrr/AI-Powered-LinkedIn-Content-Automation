@@ -11,11 +11,13 @@ import { getJwtSecret, getClientOrigin, getWebhookConfig } from "./config/env.js
 import { signWebhookPayload, verifyWebhookSignature } from "./utils/webhook-signer.js";
 import { validateOutboundUrl, safeFetch, SSRFProtectionError } from "./utils/ssrf.js";
 import { NonceService } from "./services/nonce-service.js";
-import { authRateLimiter, triggerRateLimiter } from "./middleware/rate-limiter.js";
+import { TinyFishService } from "./services/tinyfish-service.js";
+import { authRateLimiter, triggerRateLimiter, researchRateLimiter } from "./middleware/rate-limiter.js";
 
 const app = express();
 const prisma = new PrismaClient();
 const nonceService = new NonceService(prisma);
+const tinyfishService = new TinyFishService();
 
 const CLIENT_ORIGIN = getClientOrigin();
 
@@ -283,6 +285,175 @@ app.delete("/api/schedules/:id", auth, async (req, res, next) => {
       where: { id: scheduleId, userId: res.locals.userId }
     });
     if (result.count === 0) return res.status(404).json({ error: "Schedule not found" });
+    return res.status(204).send();
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Milestone 2: TinyFish Web Research & Extraction Endpoints
+const researchCreateSchema = z.object({
+  topic: z.string().trim().min(2, "Topic must be at least 2 characters").max(500).optional(),
+  mode: z.enum(["AUTO", "MANUAL", "COMBINED"], {
+    error: "Mode must be one of AUTO, MANUAL, or COMBINED"
+  }),
+  urls: z.array(
+    z.string().trim().url("Each URL must be a valid address").refine(
+      (u) => u.startsWith("http://") || u.startsWith("https://"),
+      { message: "Only HTTP and HTTPS URLs are permitted" }
+    )
+  ).max(10, "Maximum of 10 URLs allowed per research run").optional(),
+  purpose: z.string().trim().max(2000).optional()
+}).refine((data) => {
+  if (data.mode === "AUTO" || data.mode === "COMBINED") {
+    return Boolean(data.topic && data.topic.length >= 2);
+  }
+  return true;
+}, {
+  message: "Topic is required for AUTO and COMBINED research modes",
+  path: ["topic"]
+}).refine((data) => {
+  if (data.mode === "MANUAL" || data.mode === "COMBINED") {
+    return Array.isArray(data.urls) && data.urls.length > 0;
+  }
+  return true;
+}, {
+  message: "At least one URL is required for MANUAL and COMBINED research modes",
+  path: ["urls"]
+});
+
+app.post("/api/research", auth, researchRateLimiter, async (req, res, next) => {
+  const parsed = researchCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid research parameters", details: parsed.error.flatten() });
+  }
+
+  const { topic, mode, urls = [], purpose } = parsed.data;
+
+  // Validate candidate URLs against SSRF policies before invoking research
+  if (urls.length > 0) {
+    for (const u of urls) {
+      const urlCheck = await validateOutboundUrl(u, {
+        allowLocalhostInDev: process.env.NODE_ENV !== "production"
+      });
+      if (!urlCheck.isValid) {
+        return res.status(400).json({
+          error: "One or more target URLs violate security or SSRF policies",
+          details: urlCheck.reason,
+          invalidUrl: u
+        });
+      }
+    }
+  }
+
+  try {
+    const sessionTopic = topic || urls[0] || "Web Research";
+
+    // 1. Create initial research session in PostgreSQL
+    const session = await prisma.researchSession.create({
+      data: {
+        userId: res.locals.userId,
+        topic: sessionTopic,
+        mode,
+        status: "IN_PROGRESS"
+      }
+    });
+
+    // 2. Conduct research via TinyFish service adapter
+    const result = await tinyfishService.conductResearch({
+      topic,
+      mode,
+      urls,
+      purpose
+    });
+
+    // 3. Persist sources and update session status
+    if (result.sources.length > 0) {
+      for (const s of result.sources) {
+        await prisma.researchSource.create({
+          data: {
+            sessionId: session.id,
+            title: s.title,
+            url: s.url,
+            finalUrl: s.finalUrl,
+            siteName: s.siteName,
+            snippet: s.snippet,
+            extractedContent: s.extractedContent,
+            summary: s.summary,
+            retrievedAt: new Date(s.retrievedAt)
+          }
+        });
+      }
+    }
+
+    const updatedSession = await prisma.researchSession.update({
+      where: { id: session.id },
+      data: {
+        status: result.status === "COMPLETED" ? "COMPLETED" : "FAILED",
+        summary: result.summary,
+        findings: {
+          query: result.query,
+          totalSources: result.totalSources,
+          retrievalTimestamp: result.retrievalTimestamp
+        },
+        error: result.error ?? null
+      },
+      include: {
+        sources: true
+      }
+    });
+
+    return res.status(201).json({
+      session: updatedSession,
+      sources: updatedSession.sources
+    });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/research", auth, async (req, res, next) => {
+  try {
+    const sessions = await prisma.researchSession.findMany({
+      where: { userId: res.locals.userId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        _count: {
+          select: { sources: true }
+        }
+      }
+    });
+    return res.json({ sessions });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/research/:id", auth, async (req, res, next) => {
+  const sessionId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const session = await prisma.researchSession.findFirst({
+      where: { id: sessionId, userId: res.locals.userId },
+      include: { sources: true }
+    });
+    if (!session) {
+      return res.status(404).json({ error: "Research session not found" });
+    }
+    return res.json({ session });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.delete("/api/research/:id", auth, async (req, res, next) => {
+  const sessionId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const result = await prisma.researchSession.deleteMany({
+      where: { id: sessionId, userId: res.locals.userId }
+    });
+    if (result.count === 0) {
+      return res.status(404).json({ error: "Research session not found" });
+    }
     return res.status(204).send();
   } catch (error) {
     return next(error);

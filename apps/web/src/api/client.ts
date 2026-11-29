@@ -4,6 +4,8 @@ import {
   type PublishingSchedule,
   type ScheduleCreateInput,
   type ScheduleUpdateInput,
+  type ResearchSession,
+  type ResearchCreateInput,
   type User
 } from "../types/api";
 
@@ -82,5 +84,22 @@ export const api = {
   triggerSchedule: (id: string) =>
     request<{ message: string; scheduleId: string; executionId?: string }>(`/schedules/${encodeURIComponent(id)}/trigger`, {
       method: "POST"
+    }),
+
+  // Research
+  getResearchSessions: () => request<{ sessions: ResearchSession[] }>("/research"),
+
+  getResearchSession: (id: string) =>
+    request<{ session: ResearchSession }>(`/research/${encodeURIComponent(id)}`),
+
+  startResearch: (payload: ResearchCreateInput) =>
+    request<{ session: ResearchSession }>("/research", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteResearchSession: (id: string) =>
+    request<{ success: boolean; id: string }>(`/research/${encodeURIComponent(id)}`, {
+      method: "DELETE"
     })
 };
