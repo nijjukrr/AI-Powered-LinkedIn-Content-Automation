@@ -6,6 +6,7 @@ import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
+import { CronExpressionParser } from "cron-parser";
 
 const app = express();
 const prisma = new PrismaClient();
@@ -27,6 +28,13 @@ const csrfProtection: RequestHandler = (req, res, next) => {
     return next();
   }
 
+  // Non-browser or explicit API clients using Authorization: Bearer bypass CSRF origin checks
+  const authHeader = req.header("authorization");
+  if (authHeader && authHeader.startsWith("Bearer ")) {
+    return next();
+  }
+
+  // Browser cookie authentication requests:
   const origin = req.header("origin");
   const secFetchSite = req.header("sec-fetch-site");
 
@@ -35,9 +43,14 @@ const csrfProtection: RequestHandler = (req, res, next) => {
     return res.status(403).json({ error: "Cross-site request rejected" });
   }
 
-  // Validate Origin header if present
+  // If Origin is present, it must strictly match the trusted CLIENT_ORIGIN
   if (origin && origin !== CLIENT_ORIGIN) {
     return res.status(403).json({ error: "Invalid request origin" });
+  }
+
+  // In production, require Origin on state-changing browser cookie requests
+  if (process.env.NODE_ENV === "production" && !origin) {
+    return res.status(403).json({ error: "Missing required origin header for state mutation" });
   }
 
   return next();
@@ -62,47 +75,19 @@ const getAuthCookieOptions = (): CookieOptions => ({
   path: "/"
 });
 
-// Standard Cron Expression Validator (5 standard fields: minute, hour, day-of-month, month, day-of-week)
+// Standard 5-field Cron Expression Validator using maintained cron-parser library
 export const isValidCronExpression = (cron: string): boolean => {
   if (!cron || typeof cron !== "string") return false;
   const parts = cron.trim().split(/\s+/);
+  // Standard unix cron has exactly 5 fields (minute, hour, dom, month, dow)
   if (parts.length !== 5) return false;
 
-  const validateField = (field: string, min: number, max: number): boolean => {
-    // Wildcard or step
-    if (field === "*") return true;
-    if (field.startsWith("*/")) {
-      const step = parseInt(field.slice(2), 10);
-      return !isNaN(step) && step > 0 && step <= max;
-    }
-    // Lists: 1,2,3 or ranges: 1-5
-    const subparts = field.split(",");
-    for (const sub of subparts) {
-      if (sub.includes("-")) {
-        const [startStr, endStr] = sub.split("-");
-        const start = parseInt(startStr, 10);
-        const end = parseInt(endStr, 10);
-        if (isNaN(start) || isNaN(end) || start < min || end > max || start > end) {
-          return false;
-        }
-      } else {
-        const val = parseInt(sub, 10);
-        if (isNaN(val) || val < min || val > max) {
-          return false;
-        }
-      }
-    }
+  try {
+    CronExpressionParser.parse(cron.trim());
     return true;
-  };
-
-  const [minute, hour, dom, month, dow] = parts;
-  return (
-    validateField(minute, 0, 59) &&
-    validateField(hour, 0, 23) &&
-    validateField(dom, 1, 31) &&
-    validateField(month, 1, 12) &&
-    validateField(dow, 0, 7) // 0 or 7 = Sunday
-  );
+  } catch {
+    return false;
+  }
 };
 
 // IANA Timezone Validator

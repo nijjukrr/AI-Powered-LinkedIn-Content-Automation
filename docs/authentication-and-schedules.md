@@ -22,10 +22,12 @@ All endpoints use the `/api` prefix.
 ## 2. CSRF & CORS Protection Strategy
 
 - **CORS**: Configured with strict origin matching (`CLIENT_ORIGIN`, defaults to `http://localhost:5173`) and `credentials: true`. Wildcards with credentials are explicitly prohibited.
-- **CSRF Protection**:
-  - State-changing requests (`POST`, `PATCH`, `DELETE`) are inspected by a CSRF origin validation middleware.
-  - If an `Origin` header is provided, it must strictly match `CLIENT_ORIGIN`. Mismatched origins return HTTP 403 (`Invalid request origin`).
-  - In production (`NODE_ENV === "production"`), requests with `Sec-Fetch-Site: cross-site` are rejected with HTTP 403.
+- **CSRF Protection Policy**:
+  - State-changing requests (`POST`, `PATCH`, `DELETE`) are inspected by `csrfProtection` middleware.
+  - Non-browser clients authenticating via explicit `Authorization: Bearer <token>` headers bypass Origin checks.
+  - Browser cookie authentication requests:
+    - If an `Origin` header is provided, it must strictly match `CLIENT_ORIGIN`. Mismatched origins return HTTP 403 (`Invalid request origin`).
+    - In production (`NODE_ENV === "production"`), requests with `Sec-Fetch-Site: cross-site` or missing `Origin` headers are rejected with HTTP 403.
   - Safe idempotent methods (`GET`, `HEAD`, `OPTIONS`) are exempt.
 
 ## 3. Schedules & Recurrence Validation
@@ -38,15 +40,15 @@ All endpoints use the `/api` prefix.
 
 ### Validation Rules:
 1. **Cron Expression Validation**:
-   - Backend enforces 5-field standard cron format (`minute hour dom month dow`).
+   - Backend enforces 5-field standard cron format (`minute hour dom month dow`) parsed and verified via the maintained `cron-parser` library.
    - Rejects malformed strings, out-of-range fields (e.g. hour > 23, minute > 59, month > 12), and arbitrary text.
 2. **Timezone Validation**:
    - Evaluated using standard IANA timezone validation (`Intl.DateTimeFormat(undefined, { timeZone })`).
    - Supports timezones including `Asia/Kolkata`, `America/New_York`, `Europe/London`, `UTC`, and rejects invalid timezone strings.
-3. **Independent Publishing Modes**:
-   - `AUTO_PUBLISH`: Automatically publish to LinkedIn once n8n generation completes.
-   - `REQUIRE_APPROVAL`: Save generated draft to pending approval queue.
-   - Each schedule stores its mode independently in PostgreSQL. `AUTO_PUBLISH` is never silently substituted for `REQUIRE_APPROVAL`.
+3. **Schedule-Level Publishing Mode Setting**:
+   - `AUTO_PUBLISH`: Saved preference indicating the workflow should publish immediately upon generation.
+   - `REQUIRE_APPROVAL`: Saved preference indicating drafts should be held for human review.
+   - **Important Note**: In Milestone 2, `REQUIRE_APPROVAL` is an independently stored database preference on the schedule model. The complete interactive draft approval queue and approval-before-publish gating workflow is scheduled for Milestone 3.
 
 Example payload:
 ```json
@@ -63,13 +65,14 @@ Example payload:
 
 - **Architectural Boundary**: React → Express API → PostgreSQL/Prisma → n8n → AI providers.
 - **No Direct AI Provider Calls**: Neither the React web application nor the Express backend directly invoke OpenAI, Google Gemini, Mistral, or Hugging Face.
-- **Trigger Execution**: The authenticated manual trigger forwards the schedule metadata and provider capability list (`["OPENAI", "GEMINI", "MISTRAL", "HUGGING_FACE"]`) to n8n. Upstream n8n webhook failures return HTTP 502 with sanitized diagnostic status.
+- **Trigger Execution**: The authenticated manual trigger forwards the schedule metadata and provider capability list (`["OPENAI", "GEMINI", "MISTRAL", "HUGGING_FACE"]`) to n8n.
+- **Webhook Security Note**: If configured, `N8N_WEBHOOK_SECRET` is forwarded via the `x-automation-secret` header to n8n. When unconfigured, the header is omitted. Upstream n8n webhook failures return HTTP 502 with sanitized diagnostic status.
 
 ## 5. Environment Variables
 
 | Variable | Required | Description |
 | :--- | :--- | :--- |
-| `DATABASE_URL` | Yes | PostgreSQL connection string (`postgresql://user:pass@host:5432/db`) |
+| `DATABASE_URL` | Yes | PostgreSQL connection string (`postgresql://USER:PASSWORD@HOST:5432/db`) |
 | `JWT_SECRET` | Yes | Minimum 32-character secret for signing access tokens |
 | `CLIENT_ORIGIN` | No | Frontend origin (default: `http://localhost:5173`) |
 | `NODE_ENV` | No | Environment mode (`development` or `production`) |

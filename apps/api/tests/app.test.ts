@@ -26,6 +26,7 @@ describe("LinkedIn Studio API & Security Hardening", () => {
       const response = await request(app)
         .post("/api/schedules")
         .set("Cookie", [`access_token=${validToken}`])
+        .set("Origin", "http://localhost:5173")
         .send({ name: "x" }); // Invalid name length (< 2)
 
       assert.equal(response.status, 400);
@@ -43,7 +44,10 @@ describe("LinkedIn Studio API & Security Hardening", () => {
     });
 
     it("handles logout by clearing the auth cookie", async () => {
-      const response = await request(app).post("/api/auth/logout");
+      const response = await request(app)
+        .post("/api/auth/logout")
+        .set("Origin", "http://localhost:5173");
+
       assert.equal(response.status, 200);
       assert.equal(response.body.message, "Successfully logged out");
       const setCookie = response.headers["set-cookie"];
@@ -52,31 +56,37 @@ describe("LinkedIn Studio API & Security Hardening", () => {
     });
 
     it("validates registration before accessing the database", async () => {
-      const response = await request(app).post("/api/auth/register").send({
-        email: "not-an-email",
-        password: "short"
-      });
+      const response = await request(app)
+        .post("/api/auth/register")
+        .set("Origin", "http://localhost:5173")
+        .send({
+          email: "not-an-email",
+          password: "short"
+        });
       assert.equal(response.status, 400);
       assert.equal(response.body.error, "Invalid registration details");
     });
 
     it("validates login payload requirements", async () => {
-      const response = await request(app).post("/api/auth/login").send({
-        email: "invalid-email"
-      });
+      const response = await request(app)
+        .post("/api/auth/login")
+        .set("Origin", "http://localhost:5173")
+        .send({
+          email: "invalid-email"
+        });
       assert.equal(response.status, 400);
       assert.equal(response.body.error, "Invalid login details");
     });
   });
 
-  describe("CSRF Protection", () => {
+  describe("CSRF Protection Policy", () => {
     it("allows state-changing requests with matching origin", async () => {
       const response = await request(app)
         .post("/api/auth/register")
         .set("Origin", "http://localhost:5173")
         .send({ email: "invalid", password: "short" });
 
-      assert.equal(response.status, 400); // Reaches route handler, rejected by schema
+      assert.equal(response.status, 400); // Passes CSRF, fails schema validation
     });
 
     it("rejects state-changing requests from untrusted origins", async () => {
@@ -88,13 +98,27 @@ describe("LinkedIn Studio API & Security Hardening", () => {
       assert.equal(response.status, 403);
       assert.equal(response.body.error, "Invalid request origin");
     });
+
+    it("allows Bearer token clients to bypass browser cookie Origin validation", async () => {
+      const validToken = jwt.sign({}, JWT_SECRET, { subject: "api-client-user", expiresIn: "1h" });
+      const response = await request(app)
+        .post("/api/schedules")
+        .set("Authorization", `Bearer ${validToken}`)
+        // No Origin header sent (typical CLI/curl/mobile client)
+        .send({ name: "x" }); // Invalid name length (< 2)
+
+      // Does NOT return 403 CSRF error; proceeds directly to route validator returning 400
+      assert.equal(response.status, 400);
+      assert.equal(response.body.error, "Invalid schedule");
+    });
   });
 
-  describe("Cron & Timezone Validation", () => {
-    it("validates 5-field cron expressions correctly", () => {
+  describe("Cron Parser & Timezone Validation", () => {
+    it("validates 5-field cron expressions correctly with cron-parser", () => {
       assert.equal(isValidCronExpression("0 9 * * 1-5"), true);
       assert.equal(isValidCronExpression("*/15 * * * *"), true);
       assert.equal(isValidCronExpression("0 0 1 1 *"), true);
+      assert.equal(isValidCronExpression("10-30/5 * * * *"), true);
       assert.equal(isValidCronExpression("invalid"), false);
       assert.equal(isValidCronExpression("0 9 * *"), false); // 4 fields
       assert.equal(isValidCronExpression("0 25 * * *"), false); // Invalid hour 25
