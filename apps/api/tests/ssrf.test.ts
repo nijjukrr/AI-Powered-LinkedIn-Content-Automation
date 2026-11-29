@@ -61,13 +61,8 @@ describe("SSRF & Outbound URL Protection", () => {
   });
 
   describe("Socket-Level DNS Resolution Pinning (Anti-DNS Rebinding)", () => {
-    it("intercepts DNS lookups and aborts connection if resolved IP is private", (t, done) => {
+    it("intercepts single-address DNS lookup and aborts if resolved IP is private", (t, done) => {
       const safeLookup = createSsrfSafeLookup(false);
-      // Simulate socket DNS resolution resolving to loopback
-      safeLookup("malicious-rebound-host.com", { all: true }, (err, address, family) => {
-        // Because "malicious-rebound-host.com" isn't a live domain or might resolve, let's test lookup with localhost
-      });
-
       safeLookup("127.0.0.1", { all: false }, (err, address, family) => {
         assert.ok(err instanceof Error);
         assert.ok(err.message.includes("SSRF blocked"));
@@ -80,6 +75,27 @@ describe("SSRF & Outbound URL Protection", () => {
       safeLookup("169.254.169.254", { all: false }, (err) => {
         assert.ok(err instanceof Error);
         assert.ok(err.message.includes("SSRF blocked"));
+        done();
+      });
+    });
+
+    it("intercepts multi-address ({ all: true }) lookups used by Node transports", (t, done) => {
+      const safeLookup = createSsrfSafeLookup(false);
+      // Resolving localhost with all:true returns loopback records [::1, 127.0.0.1]
+      safeLookup("localhost", { all: true }, (err, addresses) => {
+        assert.ok(err instanceof Error);
+        assert.ok(err.message.includes("SSRF blocked"));
+        done();
+      });
+    });
+
+    it("allows multi-address lookup when all resolved records are public", (t, done) => {
+      const safeLookup = createSsrfSafeLookup(false);
+      // example.com resolves to public IP addresses
+      safeLookup("example.com", { all: true }, (err, addresses) => {
+        assert.equal(err, null);
+        assert.ok(Array.isArray(addresses));
+        assert.ok(addresses.length > 0);
         done();
       });
     });

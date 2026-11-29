@@ -15,23 +15,48 @@ export class SSRFProtectionError extends Error {
 /**
  * Custom DNS lookup interceptor that validates resolved IP at socket connection time,
  * defeating Time-of-Check to Time-of-Use (TOCTOU) DNS rebinding attacks.
+ * Handles both single-address lookup and multi-address ({ all: true }) lookups used by Node transports.
  */
 export function createSsrfSafeLookup(allowLocalhost: boolean) {
   return (
     hostname: string,
     options: any,
-    callback: (err: Error | null, address: string, family: number) => void
+    callback?: (err: Error | null, address?: any, family?: number) => void
   ) => {
-    dnsCallback.lookup(hostname, options, (err, address, family) => {
-      if (err) return callback(err, address, family);
-      if (isRestrictedIp(address, allowLocalhost)) {
-        return callback(
-          new SSRFProtectionError(`SSRF blocked: prohibited destination IP resolved at connection time: ${address}`),
-          address,
-          family
-        );
+    const cb = typeof options === "function" ? options : callback;
+    const opt = typeof options === "function" ? {} : options;
+
+    dnsCallback.lookup(hostname, opt, (err, address, family) => {
+      if (err) return cb(err, address, family);
+
+      if (Array.isArray(address)) {
+        for (const record of address) {
+          if (record && record.address && isRestrictedIp(record.address, allowLocalhost)) {
+            return cb(
+              new SSRFProtectionError(
+                `SSRF blocked: prohibited destination IP resolved at connection time: ${record.address}`
+              ),
+              address,
+              family
+            );
+          }
+        }
+        return cb(null, address, family);
       }
-      return callback(null, address, family);
+
+      if (typeof address === "string") {
+        if (isRestrictedIp(address, allowLocalhost)) {
+          return cb(
+            new SSRFProtectionError(
+              `SSRF blocked: prohibited destination IP resolved at connection time: ${address}`
+            ),
+            address,
+            family
+          );
+        }
+      }
+
+      return cb(null, address, family);
     });
   };
 }
