@@ -8,6 +8,7 @@ import { useAuth } from "./context/AuthContext";
 import { AuthModal } from "./components/AuthModal";
 import { ScheduleManager } from "./components/ScheduleManager";
 import { ResearchManager } from "./components/ResearchManager";
+import { AiStudioManager } from "./components/AiStudioManager";
 import { api } from "./api/client";
 import type { PublishingSchedule } from "./types/api";
 
@@ -21,7 +22,7 @@ const recentPosts = [
 
 export function Dashboard() {
   const { user, logout } = useAuth();
-  const [currentTab, setCurrentTab] = useState<"overview" | "research">("overview");
+  const [currentTab, setCurrentTab] = useState<"overview" | "research" | "studio">("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [health, setHealth] = useState<Health>("checking");
   const [topic, setTopic] = useState("");
@@ -80,7 +81,7 @@ export function Dashboard() {
 
   const userInitial = (user?.displayName || user?.email || "U").slice(0, 1).toUpperCase();
   const activeSchedulesCount = schedules.filter((s) => s.enabled).length;
-  const selectTab = (tab: "overview" | "research") => {
+  const selectTab = (tab: "overview" | "research" | "studio") => {
     setCurrentTab(tab);
     setMobileNavOpen(false);
   };
@@ -128,7 +129,13 @@ export function Dashboard() {
           >
             <Search size={17}/> AI Web Research <span className="new">M2</span>
           </a>
-          <a><Sparkles size={17}/> AI Content Studio</a>
+          <a
+            className={currentTab === "studio" ? "active" : ""}
+            onClick={() => selectTab("studio")}
+            style={{ cursor: "pointer" }}
+          >
+            <Sparkles size={17}/> AI Content Studio <span className="new">M3</span>
+          </a>
           <a><FileText size={17}/> My Posts</a>
           <a><CalendarDays size={17}/> Content Calendar</a>
           <a><Image size={17}/> Media Library</a>
@@ -162,7 +169,7 @@ export function Dashboard() {
             <Menu size={19}/>
           </button>
           <div className="crumb">
-            Workspace <span>/</span> <b>{currentTab === "overview" ? "Overview" : "AI Web Research Studio (M2)"}</b>
+            Workspace <span>/</span> <b>{currentTab === "overview" ? "Overview" : currentTab === "research" ? "AI Web Research Studio (M2)" : "AI Content Studio (M3)"}</b>
           </div>
           <div className="top-actions">
             <div className="search"><Search size={15}/><span>Search anything...</span><kbd>⌘ K</kbd></div>
@@ -174,6 +181,8 @@ export function Dashboard() {
         <div className="content">
           {currentTab === "research" ? (
             <ResearchManager />
+          ) : currentTab === "studio" ? (
+            <AiStudioManager />
           ) : (
             <>
               <section className="welcome">

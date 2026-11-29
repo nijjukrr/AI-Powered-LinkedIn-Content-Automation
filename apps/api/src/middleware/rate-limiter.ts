@@ -126,3 +126,14 @@ export const researchRateLimiter = createRateLimiter({
   },
   message: "Rate limit exceeded for research queries. Please wait a few moments before trying again."
 });
+
+// 5. AI Generation Rate Limiter: 10 minutes window, 20 requests per authenticated user
+export const generationRateLimiter = createRateLimiter({
+  windowMs: 10 * 60 * 1000,
+  maxRequests: 20,
+  keyGenerator: (req: Request) => {
+    const userId = (req.res?.locals?.userId as string) ?? req.ip ?? "anonymous";
+    return `generation:${userId}`;
+  },
+  message: "Rate limit exceeded for AI content generation. Please wait before trying again."
+});

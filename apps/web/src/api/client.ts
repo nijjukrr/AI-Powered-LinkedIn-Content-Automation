@@ -6,6 +6,13 @@ import {
   type ScheduleUpdateInput,
   type ResearchSession,
   type ResearchCreateInput,
+  type FreeGenerationEntitlement,
+  type ProviderConnection,
+  type AiProvider,
+  type GenerationJob,
+  type GenerationCreateInput,
+  type DraftUpdateInput,
+  type GeneratedPost,
   type User
 } from "../types/api";
 
@@ -101,5 +108,48 @@ export const api = {
   deleteResearchSession: (id: string) =>
     request<{ success: boolean; id: string }>(`/research/${encodeURIComponent(id)}`, {
       method: "DELETE"
+    }),
+
+  // M3 AI Generation, Entitlement & BYOK Providers
+  getEntitlement: () => request<{ entitlement: FreeGenerationEntitlement }>("/entitlement"),
+
+  getProviders: () => request<{ providers: ProviderConnection[] }>("/providers"),
+
+  upsertProvider: (provider: AiProvider, payload: { apiKey: string; label?: string }) =>
+    request<{ provider: ProviderConnection }>(`/providers/${encodeURIComponent(provider)}`, {
+      method: "PUT",
+      body: JSON.stringify(payload)
+    }),
+
+  deleteProvider: (provider: AiProvider) =>
+    request<null>(`/providers/${encodeURIComponent(provider)}`, {
+      method: "DELETE"
+    }),
+
+  createGeneration: (payload: GenerationCreateInput) =>
+    request<{ job: GenerationJob; deduplicated: boolean }>("/generations", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  getGenerations: () => request<{ jobs: GenerationJob[] }>("/generations"),
+
+  getGeneration: (id: string) =>
+    request<{ job: GenerationJob }>(`/generations/${encodeURIComponent(id)}`),
+
+  retryGeneration: (id: string) =>
+    request<{ job: GenerationJob }>(`/generations/${encodeURIComponent(id)}/retry`, {
+      method: "POST"
+    }),
+
+  refundGeneration: (id: string) =>
+    request<{ refunded: boolean; jobId: string }>(`/generations/${encodeURIComponent(id)}/refund`, {
+      method: "POST"
+    }),
+
+  updateDraft: (jobId: string, payload: DraftUpdateInput) =>
+    request<{ post: GeneratedPost }>(`/generations/${encodeURIComponent(jobId)}/draft`, {
+      method: "PATCH",
+      body: JSON.stringify(payload)
     })
 };

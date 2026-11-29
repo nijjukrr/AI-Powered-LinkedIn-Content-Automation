@@ -85,6 +85,108 @@ export interface ResearchCreateInput {
   maxResults?: number;
 }
 
+export type ExecutionMode = "PLATFORM_FREE" | "BYOK";
+export type EntitlementStatus = "AVAILABLE" | "RESERVED" | "CONSUMED";
+export type AiProvider = "OPENAI" | "GEMINI";
+export type GenerationJobStatus =
+  | "PENDING"
+  | "DISPATCHED"
+  | "GENERATING_TEXT"
+  | "GENERATING_IMAGES"
+  | "COMPLETED"
+  | "PARTIAL_FAILED"
+  | "FAILED";
+
+export interface FreeGenerationEntitlement {
+  id: string;
+  userId: string;
+  status: EntitlementStatus;
+  reservedJobId?: string | null;
+  reservedAt?: string | null;
+  consumedAt?: string | null;
+  refundedAt?: string | null;
+  lastFailureReason?: string | null;
+}
+
+export interface ProviderConnection {
+  id: string;
+  provider: AiProvider;
+  label?: string | null;
+  keyPreview: string;
+  keyVersion: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GeneratedImage {
+  id: string;
+  jobId: string;
+  userId: string;
+  variationIndex: number;
+  storageKey: string;
+  mimeType: string;
+  sizeBytes?: number | null;
+  width?: number | null;
+  height?: number | null;
+  promptUsed?: string | null;
+  status: "PENDING" | "READY" | "FAILED";
+  errorMessage?: string | null;
+  previewUrl?: string | null;
+}
+
+export interface GeneratedPost {
+  id: string;
+  jobId: string;
+  userId: string;
+  title: string;
+  body: string;
+  hashtags: string[];
+  imagePrompt1?: string | null;
+  imagePrompt2?: string | null;
+  selectedImageId?: string | null;
+  isEdited: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GenerationJob {
+  id: string;
+  userId: string;
+  researchSessionId?: string | null;
+  idempotencyKey: string;
+  correlationId: string;
+  executionMode: ExecutionMode;
+  status: GenerationJobStatus;
+  topic: string;
+  audience?: string | null;
+  tone?: string | null;
+  retryCount: number;
+  maxRetries: number;
+  errorMessage?: string | null;
+  post?: GeneratedPost | null;
+  images: GeneratedImage[];
+  createdAt: string;
+  updatedAt: string;
+  completedAt?: string | null;
+}
+
+export interface GenerationCreateInput {
+  topic?: string;
+  researchSessionId?: string;
+  audience?: string;
+  tone?: string;
+  executionMode: ExecutionMode;
+  idempotencyKey: string;
+}
+
+export interface DraftUpdateInput {
+  title?: string;
+  body?: string;
+  hashtags?: string[];
+  selectedImageId?: string | null;
+}
+
 export class ApiError extends Error {
   public status: number;
   public details?: unknown;

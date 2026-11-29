@@ -1,0 +1,291 @@
+{
+  "name": "SaaS AI Content Generation (M3 - Drafts Only)",
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "all",
+    "saveDataSuccessExecution": "none"
+  },
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "saas-content-generation",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "m3-webhook-trigger",
+      "name": "Generation Webhook Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [160, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": null,
+          "name": "LinkedIn Studio Webhook Header Auth"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.body.prompts.systemPrompt }}\n\n---\n\n{{ $json.body.prompts.userPrompt }}",
+        "hasOutputParser": true
+      },
+      "id": "m3-content-generator",
+      "name": "Content Generator",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.7,
+      "position": [440, 300],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-5.6-luna",
+          "mode": "list",
+          "cachedResultName": "gpt-5.6-luna"
+        },
+        "options": {
+          "temperature": 0.7
+        }
+      },
+      "id": "m3-openai-model",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [440, 500],
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"title\": \"Why Structured Research Grounds Better Technical Writing\",\n  \"body\": \"Opening hook...\\n\\nActionable body paragraphs without hashtags.\",\n  \"hashtags\": [\"SoftwareEngineering\", \"AI\", \"DeveloperTools\"],\n  \"imagePrompt1\": \"Minimalist editorial illustration of interconnected data nodes on dark slate\",\n  \"imagePrompt2\": \"Isometric architectural diagram showing clean research pipeline flow\"\n}"
+      },
+      "id": "m3-structured-parser",
+      "name": "Structured Output Parser",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [620, 500]
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-3.1-flash-image",
+          "cachedResultName": "gemini-3.1-flash-image (Nano Banana 2)"
+        },
+        "prompt": "=Generate a realistic, professional LinkedIn editorial image: {{ $json.output.imagePrompt1 }}",
+        "options": {}
+      },
+      "id": "m3-gemini-image-1",
+      "name": "Gemini Image Variation 1",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [760, 180],
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "Gateway credits",
+          "__aiGatewayManaged": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "resource": "image",
+        "modelId": {
+          "__rl": true,
+          "mode": "list",
+          "value": "models/gemini-3.1-flash-image",
+          "cachedResultName": "gemini-3.1-flash-image (Nano Banana 2)"
+        },
+        "prompt": "=Generate a realistic, professional LinkedIn editorial image: {{ $json.output.imagePrompt2 }}",
+        "options": {}
+      },
+      "id": "m3-gemini-image-2",
+      "name": "Gemini Image Variation 2",
+      "type": "@n8n/n8n-nodes-langchain.googleGemini",
+      "typeVersion": 1.2,
+      "position": [760, 420],
+      "credentials": {
+        "googlePalmApi": {
+          "id": null,
+          "name": "Gateway credits",
+          "__aiGatewayManaged": true
+        }
+      },
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Generation Webhook Trigger').item.json.body.uploadTargets[0].uploadUrl }}",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "image/png"
+            }
+          ]
+        }
+      },
+      "id": "m3-upload-image-1",
+      "name": "Upload Variation 1 to Presigned URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1020, 180],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "method": "PUT",
+        "url": "={{ $('Generation Webhook Trigger').item.json.body.uploadTargets[1].uploadUrl }}",
+        "sendBody": true,
+        "contentType": "binaryData",
+        "inputDataFieldName": "data",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "image/png"
+            }
+          ]
+        }
+      },
+      "id": "m3-upload-image-2",
+      "name": "Upload Variation 2 to Presigned URL",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1020, 420],
+      "retryOnFail": true,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition"
+      },
+      "id": "m3-merge-uploads",
+      "name": "Merge Image Uploads",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [1260, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('Generation Webhook Trigger').item.json.body;\nconst postOutput = $('Content Generator').item.json.output;\nconst payloadObj = {\n  event: 'generation.completed',\n  jobId: trigger.jobId,\n  correlationId: trigger.correlationId,\n  post: postOutput,\n  images: [\n    { variationIndex: 1, storageKey: trigger.uploadTargets[0].storageKey, status: 'READY' },\n    { variationIndex: 2, storageKey: trigger.uploadTargets[1].storageKey, status: 'READY' }\n  ]\n};\nconst rawBody = JSON.stringify(payloadObj);\nconst timestamp = String(Date.now());\nconst nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;\nreturn [{ json: { callbackUrl: trigger.callbackUrl, jobId: trigger.jobId, rawBody, timestamp, nonce, canonicalString: `${timestamp}.${nonce}.${rawBody}` } }];"
+      },
+      "id": "m3-prepare-callback",
+      "name": "Prepare Metadata Callback",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1480, 300]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.canonicalString }}",
+        "secret": "={{ $env.N8N_WEBHOOK_SECRET }}",
+        "dataPropertyName": "signature"
+      },
+      "id": "m3-sign-callback",
+      "name": "Sign Callback HMAC-SHA256",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 1,
+      "position": [1700, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $json.callbackUrl }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            { "name": "Content-Type", "value": "application/json" },
+            { "name": "x-signature-sha256", "value": "={{ $json.signature }}" },
+            { "name": "x-request-timestamp", "value": "={{ $json.timestamp }}" },
+            { "name": "x-nonce", "value": "={{ $json.nonce }}" },
+            { "name": "x-job-id", "value": "={{ $json.jobId }}" }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "string",
+        "body": "={{ $json.rawBody }}"
+      },
+      "id": "m3-send-callback",
+      "name": "Send Signed Callback to Express",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1920, 300],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 2000
+    }
+  ],
+  "connections": {
+    "Generation Webhook Trigger": {
+      "main": [[{ "node": "Content Generator", "type": "main", "index": 0 }]]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [[{ "node": "Content Generator", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Structured Output Parser": {
+      "ai_outputParser": [[{ "node": "Content Generator", "type": "ai_outputParser", "index": 0 }]]
+    },
+    "Content Generator": {
+      "main": [
+        [
+          { "node": "Gemini Image Variation 1", "type": "main", "index": 0 },
+          { "node": "Gemini Image Variation 2", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Gemini Image Variation 1": {
+      "main": [[{ "node": "Upload Variation 1 to Presigned URL", "type": "main", "index": 0 }]]
+    },
+    "Gemini Image Variation 2": {
+      "main": [[{ "node": "Upload Variation 2 to Presigned URL", "type": "main", "index": 0 }]]
+    },
+    "Upload Variation 1 to Presigned URL": {
+      "main": [[{ "node": "Merge Image Uploads", "type": "main", "index": 0 }]]
+    },
+    "Upload Variation 2 to Presigned URL": {
+      "main": [[{ "node": "Merge Image Uploads", "type": "main", "index": 1 }]]
+    },
+    "Merge Image Uploads": {
+      "main": [[{ "node": "Prepare Metadata Callback", "type": "main", "index": 0 }]]
+    },
+    "Prepare Metadata Callback": {
+      "main": [[{ "node": "Sign Callback HMAC-SHA256", "type": "main", "index": 0 }]]
+    },
+    "Sign Callback HMAC-SHA256": {
+      "main": [[{ "node": "Send Signed Callback to Express", "type": "main", "index": 0 }]]
+    }
+  }
+}

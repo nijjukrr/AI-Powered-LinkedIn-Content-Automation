@@ -7,17 +7,30 @@ import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CronExpressionParser } from "cron-parser";
-import { getJwtSecret, getClientOrigin, getWebhookConfig } from "./config/env.js";
+import { getJwtSecret, getClientOrigin, getWebhookConfig, isProduction } from "./config/env.js";
 import { signWebhookPayload, verifyWebhookSignature } from "./utils/webhook-signer.js";
+import { encrypt } from "./utils/crypto.js";
 import { validateOutboundUrl, safeFetch, SSRFProtectionError } from "./utils/ssrf.js";
 import { NonceService } from "./services/nonce-service.js";
 import { TinyFishService } from "./services/tinyfish-service.js";
-import { authRateLimiter, triggerRateLimiter, researchRateLimiter } from "./middleware/rate-limiter.js";
+import { StorageService, validateImageBuffer, ImageValidationError } from "./services/storage-service.js";
+import { EntitlementService, EntitlementError } from "./services/entitlement-service.js";
+import { GenerationService, GenerationError } from "./services/generation-service.js";
+import { maskApiKey } from "./services/ai-provider-adapters.js";
+import { authRateLimiter, triggerRateLimiter, researchRateLimiter, generationRateLimiter } from "./middleware/rate-limiter.js";
 
 const app = express();
 const prisma = new PrismaClient();
 const nonceService = new NonceService(prisma);
 const tinyfishService = new TinyFishService();
+const storageService = new StorageService();
+const entitlementService = new EntitlementService(prisma);
+const generationService = new GenerationService({
+  prisma,
+  storageService,
+  entitlementService,
+  nonceService
+});
 
 const CLIENT_ORIGIN = getClientOrigin();
 
@@ -465,6 +478,364 @@ app.delete("/api/research/:id", auth, async (req, res, next) => {
   }
 });
 
+// ============================================================================
+// Milestone 3: AI Content Generation, Entitlement & BYOK Provider Endpoints
+// ============================================================================
+
+const providerUpsertSchema = z.object({
+  apiKey: z.string().trim().min(12, "API key appears too short").max(512),
+  label: z.string().trim().min(1).max(80).optional()
+});
+
+const generationCreateSchema = z.object({
+  topic: z.string().trim().min(2).max(500).optional(),
+  researchSessionId: z.string().trim().min(5).max(100).optional(),
+  audience: z.string().trim().max(200).optional(),
+  tone: z.string().trim().max(120).optional(),
+  executionMode: z.enum(["PLATFORM_FREE", "BYOK"]),
+  idempotencyKey: z.string().trim().min(8).max(128)
+}).refine((data) => Boolean(data.topic || data.researchSessionId), {
+  message: "Either topic or researchSessionId is required",
+  path: ["topic"]
+});
+
+const draftUpdateSchema = z.object({
+  title: z.string().trim().min(3).max(220).optional(),
+  body: z.string().trim().min(10).max(3500).optional(),
+  hashtags: z.array(z.string().trim().min(1).max(60)).max(15).optional(),
+  selectedImageId: z.string().trim().min(5).max(100).nullable().optional()
+});
+
+async function serializeGenerationJob(job: any) {
+  const images = await Promise.all(
+    (job.images || []).map(async (img: any) => {
+      let previewUrl: string | null = null;
+      if (img.status === "READY") {
+        previewUrl = storageService.isS3Configured()
+          ? await storageService.createPresignedPreviewUrl(img.storageKey)
+          : `/api/images/${encodeURIComponent(img.id)}`;
+      }
+      return {
+        ...img,
+        previewUrl
+      };
+    })
+  );
+  return { ...job, images };
+}
+
+app.get("/api/entitlement", auth, async (_req, res, next) => {
+  try {
+    const entitlement = await entitlementService.getOrCreateEntitlement(res.locals.userId);
+    return res.json({ entitlement });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/providers", auth, async (_req, res, next) => {
+  try {
+    const connections = await prisma.providerConnection.findMany({
+      where: { userId: res.locals.userId },
+      select: {
+        id: true,
+        provider: true,
+        label: true,
+        keyPreview: true,
+        keyVersion: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true
+      },
+      orderBy: { provider: "asc" }
+    });
+    return res.json({ providers: connections });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.put("/api/providers/:provider", auth, async (req, res, next) => {
+  const rawProvider = String(req.params.provider || "").toUpperCase();
+  if (rawProvider !== "OPENAI" && rawProvider !== "GEMINI") {
+    return res.status(400).json({ error: "Unsupported AI provider. Supported: OPENAI, GEMINI" });
+  }
+
+  const parsed = providerUpsertSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid provider credentials", details: parsed.error.flatten() });
+  }
+
+  try {
+    const encryptedApiKey = encrypt(parsed.data.apiKey);
+    const keyVersion = encryptedApiKey.split(":")[0] || "v1";
+    const keyPreview = maskApiKey(parsed.data.apiKey);
+
+    const connection = await prisma.providerConnection.upsert({
+      where: {
+        userId_provider: {
+          userId: res.locals.userId,
+          provider: rawProvider
+        }
+      },
+      update: {
+        label: parsed.data.label ?? null,
+        encryptedApiKey,
+        keyPreview,
+        keyVersion,
+        isActive: true
+      },
+      create: {
+        userId: res.locals.userId,
+        provider: rawProvider,
+        label: parsed.data.label ?? null,
+        encryptedApiKey,
+        keyPreview,
+        keyVersion,
+        isActive: true
+      },
+      select: {
+        id: true,
+        provider: true,
+        label: true,
+        keyPreview: true,
+        keyVersion: true,
+        isActive: true,
+        createdAt: true,
+        updatedAt: true
+      }
+    });
+
+    return res.json({ provider: connection });
+  } catch (error: any) {
+    if (error?.name === "EncryptionError" || String(error?.message || "").includes("ENCRYPTION_KEY")) {
+      return res.status(503).json({ error: "Server credential encryption is not configured" });
+    }
+    return next(error);
+  }
+});
+
+app.delete("/api/providers/:provider", auth, async (req, res, next) => {
+  const rawProvider = String(req.params.provider || "").toUpperCase();
+  if (rawProvider !== "OPENAI" && rawProvider !== "GEMINI") {
+    return res.status(400).json({ error: "Unsupported AI provider" });
+  }
+
+  try {
+    const result = await prisma.providerConnection.deleteMany({
+      where: { userId: res.locals.userId, provider: rawProvider }
+    });
+    if (result.count === 0) {
+      return res.status(404).json({ error: "Provider connection not found" });
+    }
+    return res.status(204).send();
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/generations", auth, generationRateLimiter, async (req, res, next) => {
+  const parsed = generationCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({ error: "Invalid generation request", details: parsed.error.flatten() });
+  }
+
+  try {
+    const { job, deduplicated } = await generationService.createAndExecuteGeneration({
+      userId: res.locals.userId,
+      topic: parsed.data.topic,
+      researchSessionId: parsed.data.researchSessionId,
+      audience: parsed.data.audience,
+      tone: parsed.data.tone,
+      executionMode: parsed.data.executionMode,
+      idempotencyKey: parsed.data.idempotencyKey
+    });
+
+    const serialized = await serializeGenerationJob(job);
+    return res.status(deduplicated ? 200 : 201).json({ job: serialized, deduplicated });
+  } catch (error: any) {
+    if (error instanceof EntitlementError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
+    if (error instanceof GenerationError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
+    return next(error);
+  }
+});
+
+app.get("/api/generations", auth, async (_req, res, next) => {
+  try {
+    const jobs = await prisma.generationJob.findMany({
+      where: { userId: res.locals.userId },
+      orderBy: { createdAt: "desc" },
+      include: {
+        post: true,
+        images: { orderBy: { variationIndex: "asc" } }
+      }
+    });
+    const serialized = await Promise.all(jobs.map(serializeGenerationJob));
+    return res.json({ jobs: serialized });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/generations/:id", auth, async (req, res, next) => {
+  const jobId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const job = await prisma.generationJob.findFirst({
+      where: { id: jobId, userId: res.locals.userId },
+      include: {
+        post: true,
+        images: { orderBy: { variationIndex: "asc" } },
+        usages: true
+      }
+    });
+    if (!job) {
+      return res.status(404).json({ error: "Generation job not found" });
+    }
+    return res.json({ job: await serializeGenerationJob(job) });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/generations/:id/retry", auth, generationRateLimiter, async (req, res, next) => {
+  const jobId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const job = await generationService.retryJob(res.locals.userId, jobId);
+    return res.json({ job: await serializeGenerationJob(job) });
+  } catch (error: any) {
+    if (error instanceof EntitlementError || error instanceof GenerationError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
+    return next(error);
+  }
+});
+
+app.post("/api/generations/:id/refund", auth, async (req, res, next) => {
+  const jobId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const result = await generationService.abandonAndRefundJob(res.locals.userId, jobId);
+    return res.json(result);
+  } catch (error: any) {
+    if (error instanceof EntitlementError || error instanceof GenerationError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
+    return next(error);
+  }
+});
+
+app.patch("/api/generations/:id/draft", auth, async (req, res, next) => {
+  const jobId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  const parsed = draftUpdateSchema.safeParse(req.body);
+  if (!parsed.success || Object.keys(parsed.data).length === 0) {
+    return res.status(400).json({ error: "Provide at least one valid draft field" });
+  }
+
+  try {
+    const job = await prisma.generationJob.findFirst({
+      where: { id: jobId, userId: res.locals.userId },
+      include: { post: true, images: true }
+    });
+    if (!job || !job.post) {
+      return res.status(404).json({ error: "Generated draft not found" });
+    }
+
+    if (parsed.data.selectedImageId !== undefined && parsed.data.selectedImageId !== null) {
+      const validImg = job.images.find(
+        (img) => img.id === parsed.data.selectedImageId && img.status === "READY"
+      );
+      if (!validImg) {
+        return res.status(400).json({ error: "Selected image does not belong to this job or is not READY" });
+      }
+    }
+
+    const normalizedTags = parsed.data.hashtags
+      ? Array.from(
+          new Set(
+            parsed.data.hashtags
+              .map((t) => `#${t.trim().replace(/^#+/, "").replace(/[^a-zA-Z0-9_]/g, "")}`)
+              .filter((t) => t.length > 1)
+          )
+        )
+      : undefined;
+
+    const updatedPost = await prisma.generatedPost.update({
+      where: { id: job.post.id },
+      data: {
+        ...(parsed.data.title !== undefined ? { title: parsed.data.title } : {}),
+        ...(parsed.data.body !== undefined ? { body: parsed.data.body } : {}),
+        ...(normalizedTags !== undefined ? { hashtags: normalizedTags } : {}),
+        ...(parsed.data.selectedImageId !== undefined ? { selectedImageId: parsed.data.selectedImageId } : {}),
+        isEdited: true
+      }
+    });
+
+    return res.json({ post: updatedPost });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/images/:id", auth, async (req, res, next) => {
+  const imageId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const img = await prisma.generatedImage.findFirst({
+      where: { id: imageId, userId: res.locals.userId }
+    });
+    if (!img || img.status !== "READY") {
+      return res.status(404).json({ error: "Generated image not found" });
+    }
+
+    if (storageService.isS3Configured()) {
+      const presigned = await storageService.createPresignedPreviewUrl(img.storageKey);
+      if (presigned) {
+        return res.redirect(302, presigned);
+      }
+    }
+
+    const { buffer } = await storageService.getObject(img.storageKey);
+    res.setHeader("Content-Type", img.mimeType || "image/png");
+    res.setHeader("Cache-Control", "private, max-age=300");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.send(buffer);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// Isolated dev/test presigned PUT upload endpoint (disabled in production)
+if (!isProduction()) {
+  app.put(
+    "/api/storage/dev-upload",
+    express.raw({ type: ["image/png", "image/jpeg", "image/webp", "application/octet-stream"], limit: "6mb" }),
+    async (req, res, next) => {
+      const key = String(req.query.key || "");
+      const contentType = String(req.query.contentType || "image/png");
+      const exp = parseInt(String(req.query.exp || "0"), 10);
+      const sig = String(req.query.sig || "");
+
+      if (!storageService.verifyLocalToken("PUT", key, contentType, exp, sig)) {
+        return res.status(403).json({ error: "Invalid or expired presigned upload signature" });
+      }
+
+      try {
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || "");
+        const meta = validateImageBuffer(buf, contentType);
+        await storageService.putObject(key, buf, meta.mimeType);
+        return res.status(200).json({ uploaded: true, key, ...meta });
+      } catch (error: any) {
+        if (error instanceof ImageValidationError) {
+          return res.status(400).json({ error: error.message });
+        }
+        return next(error);
+      }
+    }
+  );
+}
+
 app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res, next) => {
   const scheduleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
 
@@ -618,7 +989,36 @@ app.post("/api/webhooks/n8n/callback", async (req, res, next) => {
     return res.status(503).json({ error: "Replay validation failed due to database unavailability" });
   }
 
-  // 5. Durable job acknowledgement without secret leakage
+  // 5. Handle M3 generation callback events if present
+  const event = req.body?.event;
+  if (event === "generation.completed" || event === "generation.failed") {
+    if (!jobId) {
+      return res.status(400).json({ error: "Missing jobId for generation callback" });
+    }
+    try {
+      const updatedJob = await generationService.handleGenerationCallback({
+        event,
+        jobId: String(jobId),
+        correlationId: req.body?.correlationId ? String(req.body.correlationId) : undefined,
+        post: req.body?.post,
+        images: Array.isArray(req.body?.images) ? req.body.images : undefined,
+        error: req.body?.error ? String(req.body.error) : undefined
+      });
+      return res.status(200).json({
+        accepted: true,
+        jobId: updatedJob.id,
+        status: updatedJob.status,
+        message: "Generation callback processed successfully"
+      });
+    } catch (error: any) {
+      if (error instanceof GenerationError || error instanceof EntitlementError) {
+        return res.status(error.statusCode).json({ error: error.message });
+      }
+      return next(error);
+    }
+  }
+
+  // 6. Durable job acknowledgement without secret leakage
   return res.status(200).json({
     accepted: true,
     jobId: jobId ?? null,
