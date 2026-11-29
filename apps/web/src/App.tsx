@@ -265,9 +265,9 @@ export function Dashboard() {
                   <label htmlFor="dashboard-command">YOUR INSTRUCTION</label>
                   <textarea id="dashboard-command" value={command} onChange={(event) => setCommand(event.target.value)} placeholder="e.g. Create a LinkedIn post about AI trends for software students. Keep it practical and engaging."/>
                   <div className="prompt-chips">
-                    <button onClick={() => setTopic("How students can build a strong GitHub portfolio")}>✦ Student career</button>
-                    <button onClick={() => setTopic("Lessons from building an AI automation project")}>✦ Project lessons</button>
-                    <button onClick={() => setTopic("Skills recruiters look for in fresh graduates")}>✦ Career insights</button>
+                    <button onClick={() => setCommand("How students can build a strong GitHub portfolio")}>✦ Student career</button>
+                    <button onClick={() => setCommand("Lessons from building an AI automation project")}>✦ Project lessons</button>
+                    <button onClick={() => setCommand("Skills recruiters look for in fresh graduates")}>✦ Career insights</button>
                   </div>
                   <div className="composer-footer">
                     <span><span className="green-dot"/> M3 draft generation · TinyFish research available separately</span>
@@ -354,7 +354,7 @@ export function Dashboard() {
                         <tr key={job.id}>
                           <td><b>{job.post?.title || job.topic}</b><small>Generation · {job.executionMode}</small></td>
                           <td>{new Date(job.createdAt).toLocaleString()}</td>
-                          <td><span className={`pill ${job.status === "COMPLETED" ? "published" : job.status === "FAILED" ? "draft" : "scheduled"}`}>{job.status.replaceAll("_", " ")}</span></td>
+                          <td><span className={`pill ${job.status === "COMPLETED" ? "published" : job.status === "FAILED" ? "draft" : "scheduled"}`}>{String(job.status).replace(/_/g, " ")}</span></td>
                           <td>{job.images.filter((image) => image.status === "READY").length} image(s)</td>
                           <td><button className="text-button" onClick={() => setCurrentTab("studio")}>Open</button></td>
                         </tr>
