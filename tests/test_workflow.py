@@ -213,6 +213,8 @@ class TestExamplesAndHelpers(unittest.TestCase):
     def test_13_documentation_links_and_secret_scan(self):
         link_re = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]+)?\)")
         for md in ROOT.rglob("*.md"):
+            if "node_modules" in md.parts or ".git" in md.parts:
+                continue
             text = md.read_text(encoding="utf-8")
             for match in link_re.finditer(text):
                 target = match.group(1)
@@ -228,7 +230,7 @@ class TestExamplesAndHelpers(unittest.TestCase):
             re.compile(r"bot[0-9]{8,}:[A-Za-z0-9_-]{30,}"),
         ]
         for p in ROOT.rglob("*"):
-            if p.is_file() and ".git" not in p.parts and not p.name.endswith(".local.json"):
+            if p.is_file() and ".git" not in p.parts and "node_modules" not in p.parts and not p.name.endswith(".local.json"):
                 content = p.read_text(encoding="utf-8", errors="ignore")
                 for pattern in secret_patterns:
                     self.assertIsNone(

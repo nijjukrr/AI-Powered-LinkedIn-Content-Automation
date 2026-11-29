@@ -25,3 +25,8 @@ temp/
 __pycache__/
 *.pyc
 *.pyo
+
+# Build artifacts & caches
+dist/
+*.tsbuildinfo
+

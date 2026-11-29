@@ -147,18 +147,19 @@ app.post("/api/schedules", auth, async (req, res, next) => {
 });
 
 app.patch("/api/schedules/:id", auth, async (req, res, next) => {
+  const scheduleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const parsed = scheduleUpdateSchema.safeParse(req.body);
   if (!parsed.success || Object.keys(parsed.data ?? {}).length === 0) {
     return res.status(400).json({ error: "Provide at least one valid schedule field", details: parsed.success ? undefined : parsed.error.flatten() });
   }
   try {
     const result = await prisma.publishingSchedule.updateMany({
-      where: { id: req.params.id, userId: res.locals.userId },
+      where: { id: scheduleId, userId: res.locals.userId },
       data: parsed.data
     });
     if (result.count === 0) return res.status(404).json({ error: "Schedule not found" });
     const schedule = await prisma.publishingSchedule.findFirst({
-      where: { id: req.params.id, userId: res.locals.userId }
+      where: { id: scheduleId, userId: res.locals.userId }
     });
     return res.json({ schedule });
   } catch (error) {
@@ -167,9 +168,10 @@ app.patch("/api/schedules/:id", auth, async (req, res, next) => {
 });
 
 app.delete("/api/schedules/:id", auth, async (req, res, next) => {
+  const scheduleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   try {
     const result = await prisma.publishingSchedule.deleteMany({
-      where: { id: req.params.id, userId: res.locals.userId }
+      where: { id: scheduleId, userId: res.locals.userId }
     });
     if (result.count === 0) return res.status(404).json({ error: "Schedule not found" });
     return res.status(204).send();
@@ -179,11 +181,12 @@ app.delete("/api/schedules/:id", auth, async (req, res, next) => {
 });
 
 app.post("/api/schedules/:id/trigger", auth, async (req, res, next) => {
+  const scheduleId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const webhookUrl = process.env.N8N_WEBHOOK_URL;
   if (!webhookUrl) return res.status(503).json({ error: "n8n webhook is not configured" });
   try {
     const schedule = await prisma.publishingSchedule.findFirst({
-      where: { id: req.params.id, userId: res.locals.userId, enabled: true }
+      where: { id: scheduleId, userId: res.locals.userId, enabled: true }
     });
     if (!schedule) return res.status(404).json({ error: "Enabled schedule not found" });
 
