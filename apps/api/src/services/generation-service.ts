@@ -18,7 +18,7 @@ import { NonceService } from "./nonce-service.js";
 import { EntitlementService, EntitlementError } from "./entitlement-service.js";
 import { buildGenerationPrompts, validateGeneratedPostPayload } from "./prompt-builder.js";
 import { OpenAiTextAdapter, GeminiImageAdapter, AiProviderError } from "./ai-provider-adapters.js";
-import { StorageService, USER_IMAGE_QUOTA_BYTES, PRESIGNED_URL_TTL_SECONDS } from "./storage-service.js";
+import { StorageService, USER_IMAGE_QUOTA_BYTES, PRESIGNED_UPLOAD_TTL_SECONDS } from "./storage-service.js";
 
 export class GenerationError extends Error {
   constructor(
@@ -342,7 +342,7 @@ export class GenerationService {
     const uploadUrl1 = await this.storage.createPresignedUploadUrl(
       image1Key,
       "image/png",
-      PRESIGNED_URL_TTL_SECONDS
+      PRESIGNED_UPLOAD_TTL_SECONDS
     );
 
     const rawPayload = JSON.stringify({

@@ -875,5 +875,80 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
       .set("x-request-timestamp", String(tsValid))
       .send(unicodePayload);
     assert.equal(missingNonce.status, 401);
+
+    // Invalid HMAC rejected with 401
+    const badHmac = await request(app)
+      .post("/api/webhooks/n8n/callback")
+      .set("Content-Type", "application/json")
+      .set("x-signature-sha256", "a".repeat(64))
+      .set("x-request-timestamp", String(tsValid))
+      .set("x-nonce", `bad_hmac_${tsValid}`)
+      .send(unicodePayload);
+    assert.equal(badHmac.status, 401);
+
+    // Expired timestamp rejected with 401
+    const expiredReq = await request(app)
+      .post("/api/webhooks/n8n/callback")
+      .set("Content-Type", "application/json")
+      .set("x-signature-sha256", expiredSig.signature)
+      .set("x-request-timestamp", String(tsExpired))
+      .set("x-nonce", "n_expired_http")
+      .send(unicodePayload);
+    assert.equal(expiredReq.status, 401);
+  });
+
+  it("enforces presigned upload expiry, allows valid upload, and handles callback retry with fresh nonce", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "m3-upload-ttl-"));
+    try {
+      const storage = new StorageService({ s3Config: null, localDevDir: tmpDir, allowLocalFallback: true });
+      const key = storage.buildObjectKey("user_ttl", "job_ttl", 1, "image/png");
+
+      // Expired presigned URL returns 403
+      const expiredUrl = await storage.createPresignedUploadUrl(key, "image/png", -10);
+      const expiredParsed = new URL(expiredUrl);
+      const expiredRes = await request(app)
+        .put(`${expiredParsed.pathname}${expiredParsed.search}`)
+        .set("Content-Type", "image/png")
+        .send(VALID_PNG_1X1);
+      assert.equal(expiredRes.status, 403);
+
+      // Valid 15-minute presigned URL succeeds (200)
+      const validUrl = await storage.createPresignedUploadUrl(key, "image/png", 900);
+      const validParsed = new URL(validUrl);
+      assert.ok(Number(validParsed.searchParams.get("exp")) > Date.now() + 800_000);
+      const okRes = await request(app)
+        .put(`${validParsed.pathname}${validParsed.search}`)
+        .set("Content-Type", "image/png")
+        .send(VALID_PNG_1X1);
+      assert.equal(okRes.status, 200);
+      assert.equal(okRes.body.uploaded, true);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+
+    // Replayed nonce vs fresh nonce on callback retry
+    const secret = process.env.N8N_WEBHOOK_SECRET!;
+    const nonceService = new NonceService();
+    const body = JSON.stringify({ event: "generation.completed", jobId: "job_retry_1" });
+    const ts1 = Date.now();
+    const nonce1 = `cb_retry_1_${ts1}`;
+    const sig1 = signWebhookPayload(body, secret, { timestamp: ts1, nonce: nonce1 });
+    assert.equal(
+      verifyWebhookSignature({ rawBody: body, signature: sig1.signature, timestamp: ts1, nonce: nonce1, secret }).isValid,
+      true
+    );
+    assert.equal((await nonceService.recordAndVerifyNonce(nonce1, "n8n_callback")).valid, true);
+    // Same nonce replayed -> rejected
+    assert.equal((await nonceService.recordAndVerifyNonce(nonce1, "n8n_callback")).valid, false);
+
+    // Retry with fresh timestamp & fresh nonce -> accepted by nonce & signature layer
+    const ts2 = Date.now() + 1;
+    const nonce2 = `cb_retry_2_${ts2}`;
+    const sig2 = signWebhookPayload(body, secret, { timestamp: ts2, nonce: nonce2 });
+    assert.equal(
+      verifyWebhookSignature({ rawBody: body, signature: sig2.signature, timestamp: ts2, nonce: nonce2, secret }).isValid,
+      true
+    );
+    assert.equal((await nonceService.recordAndVerifyNonce(nonce2, "n8n_callback")).valid, true);
   });
 });

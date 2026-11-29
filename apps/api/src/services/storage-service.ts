@@ -18,7 +18,8 @@ export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB per image
 export const MIN_IMAGE_BYTES = 64;
 export const MAX_IMAGE_DIMENSION = 4096;
 export const USER_IMAGE_QUOTA_BYTES = 50 * 1024 * 1024; // 50 MB per user
-export const PRESIGNED_URL_TTL_SECONDS = 300; // 5 minutes
+export const PRESIGNED_URL_TTL_SECONDS = 300; // 5 minutes (preview GET)
+export const PRESIGNED_UPLOAD_TTL_SECONDS = 900; // 15 minutes (covers AI generation + retries before PUT)
 
 export class StorageConfigurationError extends Error {
   constructor(message: string) {

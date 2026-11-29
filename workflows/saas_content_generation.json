@@ -259,10 +259,7 @@
       "name": "Send Signed Callback to Express",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [2450, 208],
-      "retryOnFail": true,
-      "maxTries": 3,
-      "waitBetweenTries": 2000
+      "position": [2450, 208]
     }
   ],
   "connections": {
