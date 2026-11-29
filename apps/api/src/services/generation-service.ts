@@ -300,7 +300,18 @@ export class GenerationService {
       }
 
       try {
-        await this.dispatchPlatformFreeJob(job.id, correlationId, prompts, image1Key, webhookConfig!);
+        await this.dispatchPlatformFreeJob(
+          job.id,
+          correlationId,
+          {
+            topic: effectiveTopic,
+            audience: input.audience?.trim() || null,
+            tone: input.tone?.trim() || null
+          },
+          prompts,
+          image1Key,
+          webhookConfig!
+        );
       } catch (err: any) {
         await this.entitlement.refundForJob(input.userId, job.id, err?.message || "Webhook dispatch failed").catch(() => {});
         await this.prisma.generationJob.update({
@@ -323,6 +334,7 @@ export class GenerationService {
   private async dispatchPlatformFreeJob(
     jobId: string,
     correlationId: string,
+    meta: { topic: string; audience: string | null; tone: string | null },
     prompts: { systemPrompt: string; userPrompt: string },
     image1Key: string,
     webhookConfig: { webhookUrl: string; webhookSecret: string }
@@ -338,6 +350,9 @@ export class GenerationService {
       event: "generation.requested",
       jobId,
       correlationId,
+      topic: meta.topic,
+      audience: meta.audience,
+      tone: meta.tone,
       callbackUrl: `${getPublicApiBaseUrl()}/api/webhooks/n8n/callback`,
       prompts,
       uploadTargets: [
@@ -844,7 +859,14 @@ export class GenerationService {
       }
 
       const img1 = job.images.find((i) => i.variationIndex === 1)!;
-      await this.dispatchPlatformFreeJob(job.id, nextCorrelationId, prompts, img1.storageKey, webhookConfig);
+      await this.dispatchPlatformFreeJob(
+        job.id,
+        nextCorrelationId,
+        { topic: job.topic, audience: job.audience, tone: job.tone },
+        prompts,
+        img1.storageKey,
+        webhookConfig
+      );
     }
 
     return this.prisma.generationJob.findUniqueOrThrow({

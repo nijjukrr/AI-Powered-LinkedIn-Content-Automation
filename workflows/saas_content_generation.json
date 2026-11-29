@@ -3,6 +3,7 @@
   "active": false,
   "settings": {
     "executionOrder": "v1",
+    "binaryMode": "separate",
     "saveDataErrorExecution": "all",
     "saveDataSuccessExecution": "none"
   },
@@ -32,14 +33,15 @@
     {
       "parameters": {
         "promptType": "define",
-        "text": "={{ $json.body.prompts.systemPrompt }}\n\n---\n\n{{ $json.body.prompts.userPrompt }}",
-        "hasOutputParser": true
+        "text": "=You are a linkedin content creator and copywriter writing for {{ $json.body.audience || 'college students and fresh graduates' }}. Write in a {{ $json.body.tone || 'relatable, honest, practical' }} tone.\n\nTopic and Context:\n{{ $json.body.prompts && $json.body.prompts.userPrompt ? $json.body.prompts.userPrompt : ($json.body.topic || '') }}\n\nRequirements:\n- Generate text content for a linkedin post.\n- Do NOT include any hashtags in the post content; hashtags are added separately.\n- Do NOT fabricate personal experiences, fake metrics, or unverified statistics.\n- Also describe a suitable, realistic image for the post in \"image description\".",
+        "hasOutputParser": true,
+        "batching": {}
       },
-      "id": "m3-content-generator",
-      "name": "Content Generator",
+      "id": "m3-content-creator",
+      "name": "Content creator",
       "type": "@n8n/n8n-nodes-langchain.chainLlm",
       "typeVersion": 1.7,
-      "position": [440, 300],
+      "position": [440, 208],
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 2000
@@ -48,19 +50,18 @@
       "parameters": {
         "model": {
           "__rl": true,
-          "value": "gpt-5.6-luna",
+          "value": "gpt-5.5",
           "mode": "list",
-          "cachedResultName": "gpt-5.6-luna"
+          "cachedResultName": "gpt-5.5"
         },
-        "options": {
-          "temperature": 0.7
-        }
+        "builtInTools": {},
+        "options": {}
       },
-      "id": "m3-openai-model",
-      "name": "OpenAI Chat Model",
+      "id": "m3-openai-model-1",
+      "name": "OpenAI Chat Model1",
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
-      "position": [440, 500],
+      "position": [440, 384],
       "credentials": {
         "openAiApi": {
           "id": null,
@@ -71,13 +72,13 @@
     },
     {
       "parameters": {
-        "jsonSchemaExample": "{\n  \"title\": \"Why Structured Research Grounds Better Technical Writing\",\n  \"body\": \"Opening hook...\\n\\nActionable body paragraphs without hashtags.\",\n  \"hashtags\": [\"SoftwareEngineering\", \"AI\", \"DeveloperTools\"],\n  \"imagePrompt1\": \"Minimalist editorial illustration of interconnected data nodes on dark slate\"\n}"
+        "jsonSchemaExample": "{\n  \"post title\": \"Exciting New Feature Launch 🚀\",\n  \"post content\": \"After months of collaboration, testing, and fine-tuning, we're thrilled to introduce our latest product feature: Smart Insights. It helps users uncover meaningful patterns in their data with just a few clicks. This wouldn't have been possible without our incredible team and supportive community. We're excited for what's next — and we'd love your feedback!\",\n  \"image description\": \"A laptop screen showcasing the new Smart Insights dashboard with colorful charts and graphs, surrounded by a team clapping in the background.\"\n}"
       },
-      "id": "m3-structured-parser",
-      "name": "Structured Output Parser",
+      "id": "m3-structured-parser-1",
+      "name": "Structured Output Parser1",
       "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
       "typeVersion": 1.2,
-      "position": [620, 500]
+      "position": [600, 384]
     },
     {
       "parameters": {
@@ -88,14 +89,14 @@
           "value": "models/gemini-3.1-flash-image",
           "cachedResultName": "gemini-3.1-flash-image (Nano Banana 2)"
         },
-        "prompt": "=Generate a realistic, professional LinkedIn editorial image: {{ $json.output.imagePrompt1 }}",
+        "prompt": "=Generate an image for a linkedin post this is the description: {{ $json.output['image description'] }} .The images should be realistic for linkedin.",
         "options": {}
       },
-      "id": "m3-gemini-image-1",
-      "name": "Gemini Image",
+      "id": "m3-gemini-image-generator",
+      "name": "Gemini Image Generator",
       "type": "@n8n/n8n-nodes-langchain.googleGemini",
       "typeVersion": 1.2,
-      "position": [760, 300],
+      "position": [860, 64],
       "credentials": {
         "googlePalmApi": {
           "id": null,
@@ -106,6 +107,80 @@
       "retryOnFail": true,
       "maxTries": 2,
       "waitBetweenTries": 3000
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Generate hashtags for the following post.\n\n<post_title>{{ $json.output['post title'] }}</post_title>\n<post_content>{{ $json.output['post content'] }}</post_content>\n\nPlease generate:\n1. **3-5 broad, high-volume hashtags** (e.g., #AI, #Marketing, #Business)\n2. **3-5 niche-specific hashtags** that are directly relevant to the post's core topic (e.g., #SocialMediaAutomation, #ContentCreationAI, #LinkedInMarketingTips)\n3. **1-2 trending/topical hashtags** if applicable (e.g., #FutureOfWork, #DigitalTransformation)\n\nPresent them as a comma-separated list.",
+        "hasOutputParser": true,
+        "options": {
+          "systemMessage": "You are an SEO specialist for LinkedIn. Your task is to generate highly relevant and effective hashtags for LinkedIn posts. Consider the post's content, target audience, and current LinkedIn trends to maximize visibility and engagement."
+        }
+      },
+      "id": "m3-hashtag-generator",
+      "name": "Hashtag generator /SEO",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [940, 464],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "value": "gpt-5.5",
+          "mode": "list",
+          "cachedResultName": "gpt-5.5"
+        },
+        "builtInTools": {},
+        "options": {}
+      },
+      "id": "m3-openai-model-2",
+      "name": "OpenAI Chat Model2",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [940, 672],
+      "credentials": {
+        "openAiApi": {
+          "id": null,
+          "name": "",
+          "__aiGatewayManaged": true
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsonSchemaExample": "{\n  \"post title\": \"Exciting New Feature Launch 🚀\",\n  \"post content\": \"After months of collaboration, testing, and fine-tuning, we're thrilled to introduce our latest product feature: Smart Insights. It helps users uncover meaningful patterns in their data with just a few clicks. This wouldn't have been possible without our incredible team and supportive community. We're excited for what's next — and we'd love your feedback!\",\n  \"image description\": \"A laptop screen showcasing the new Smart Insights dashboard with colorful charts and graphs, surrounded by a team clapping in the background.\",\n\"Hashtags\":[\"#AI\",\"#Automation\"]\n}"
+      },
+      "id": "m3-structured-parser-2",
+      "name": "Structured Output Parser2",
+      "type": "@n8n/n8n-nodes-langchain.outputParserStructured",
+      "typeVersion": 1.2,
+      "position": [1116, 672]
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      },
+      "id": "m3-merge",
+      "name": "Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [1292, 208]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all();\nif (!items || items.length !== 1) {\n  throw new Error(`Validation failed: expected 1 merged item, received ${items ? items.length : 0}.`);\n}\n\nconst creatorOutput = $('Content creator').item.json.output || {};\nconst seoOutput = $('Hashtag generator /SEO').item.json.output || {};\n\nconst title = String(creatorOutput['post title'] || creatorOutput.title || '').trim();\nconst rawBody = String(creatorOutput['post content'] || creatorOutput.body || '').trim();\nif (!title) throw new Error('Validation failed: post title is empty.');\nif (!rawBody) throw new Error('Validation failed: post content is empty.');\n\nconst body = rawBody\n  .split('\\n')\n  .filter((l) => !l.trim().startsWith('#'))\n  .join('\\n')\n  .trim();\nif (!body) throw new Error('Validation failed: post body is empty after hashtag stripping.');\n\nconst rawTags = Array.isArray(seoOutput.Hashtags)\n  ? seoOutput.Hashtags\n  : Array.isArray(seoOutput.hashtags)\n    ? seoOutput.hashtags\n    : [];\nconst seen = new Set();\nconst hashtags = [];\nfor (const entry of rawTags) {\n  for (const token of String(entry || '').split(/[,\\s]+/)) {\n    const clean = token.trim().replace(/^#+/, '').replace(/[^a-zA-Z0-9_]/g, '');\n    if (!clean) continue;\n    const formatted = `#${clean}`;\n    const key = formatted.toLowerCase();\n    if (!seen.has(key)) {\n      seen.add(key);\n      hashtags.push(formatted);\n    }\n    if (hashtags.length >= 10) break;\n  }\n  if (hashtags.length >= 10) break;\n}\n\nconst imagePrompt1 = String(creatorOutput['image description'] || creatorOutput.imagePrompt1 || title).trim().slice(0, 1000);\n\nconst binaryKeys = Object.keys($binary || {});\nconst imgProp = $binary?.data ? 'data' : binaryKeys[0];\nif (!imgProp || !$binary[imgProp]) {\n  throw new Error('Validation failed: Gemini image binary is missing after Merge.');\n}\nconst imgBin = $binary[imgProp];\nconst normalizedBinary = imgProp === 'data' ? $binary : { data: imgBin };\n\nreturn [{\n  json: {\n    normalizedPost: { title, body, hashtags, imagePrompt1 },\n    imageMimeType: imgBin.mimeType || 'image/png'\n  },\n  binary: normalizedBinary\n}];"
+      },
+      "id": "m3-validate-normalize",
+      "name": "Validate & Normalize Draft",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1530, 208]
     },
     {
       "parameters": {
@@ -128,19 +203,19 @@
       "name": "Upload Image to Presigned URL",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1020, 300],
+      "position": [1770, 208],
       "retryOnFail": true,
       "maxTries": 2
     },
     {
       "parameters": {
-        "jsCode": "const trigger = $('Generation Webhook Trigger').item.json.body;\nconst postOutput = $('Content Generator').item.json.output;\nconst payloadObj = {\n  event: 'generation.completed',\n  jobId: trigger.jobId,\n  correlationId: trigger.correlationId,\n  post: postOutput,\n  images: [\n    { variationIndex: 1, storageKey: trigger.uploadTargets[0].storageKey, status: 'READY' }\n  ]\n};\nconst rawBody = JSON.stringify(payloadObj);\nconst timestamp = String(Date.now());\nconst nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;\nreturn [{ json: { callbackUrl: trigger.callbackUrl, jobId: trigger.jobId, rawBody, timestamp, nonce, canonicalString: `${timestamp}.${nonce}.${rawBody}` } }];"
+        "jsCode": "const trigger = $('Generation Webhook Trigger').item.json.body;\nconst normalizedPost = $('Validate & Normalize Draft').item.json.normalizedPost;\nconst payloadObj = {\n  event: 'generation.completed',\n  jobId: trigger.jobId,\n  correlationId: trigger.correlationId,\n  post: normalizedPost,\n  images: [\n    { variationIndex: 1, storageKey: trigger.uploadTargets[0].storageKey, status: 'READY' }\n  ]\n};\nconst rawBody = JSON.stringify(payloadObj);\nconst timestamp = String(Date.now());\nconst nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 12)}`;\nreturn [{ json: { callbackUrl: trigger.callbackUrl, jobId: trigger.jobId, rawBody, timestamp, nonce, canonicalString: `${timestamp}.${nonce}.${rawBody}` } }];"
       },
       "id": "m3-prepare-callback",
       "name": "Prepare Metadata Callback",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
-      "position": [1480, 300]
+      "position": [2010, 208]
     },
     {
       "parameters": {
@@ -154,7 +229,7 @@
       "name": "Sign Callback HMAC-SHA256",
       "type": "n8n-nodes-base.crypto",
       "typeVersion": 1,
-      "position": [1700, 300],
+      "position": [2230, 208],
       "credentials": {
         "crypto": {
           "id": null,
@@ -184,7 +259,7 @@
       "name": "Send Signed Callback to Express",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
-      "position": [1920, 300],
+      "position": [2450, 208],
       "retryOnFail": true,
       "maxTries": 3,
       "waitBetweenTries": 2000
@@ -192,22 +267,38 @@
   ],
   "connections": {
     "Generation Webhook Trigger": {
-      "main": [[{ "node": "Content Generator", "type": "main", "index": 0 }]]
+      "main": [[{ "node": "Content creator", "type": "main", "index": 0 }]]
     },
-    "OpenAI Chat Model": {
-      "ai_languageModel": [[{ "node": "Content Generator", "type": "ai_languageModel", "index": 0 }]]
+    "OpenAI Chat Model1": {
+      "ai_languageModel": [[{ "node": "Content creator", "type": "ai_languageModel", "index": 0 }]]
     },
-    "Structured Output Parser": {
-      "ai_outputParser": [[{ "node": "Content Generator", "type": "ai_outputParser", "index": 0 }]]
+    "Structured Output Parser1": {
+      "ai_outputParser": [[{ "node": "Content creator", "type": "ai_outputParser", "index": 0 }]]
     },
-    "Content Generator": {
+    "Content creator": {
       "main": [
         [
-          { "node": "Gemini Image", "type": "main", "index": 0 }
+          { "node": "Gemini Image Generator", "type": "main", "index": 0 },
+          { "node": "Hashtag generator /SEO", "type": "main", "index": 0 }
         ]
       ]
     },
-    "Gemini Image": {
+    "OpenAI Chat Model2": {
+      "ai_languageModel": [[{ "node": "Hashtag generator /SEO", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Structured Output Parser2": {
+      "ai_outputParser": [[{ "node": "Hashtag generator /SEO", "type": "ai_outputParser", "index": 0 }]]
+    },
+    "Gemini Image Generator": {
+      "main": [[{ "node": "Merge", "type": "main", "index": 0 }]]
+    },
+    "Hashtag generator /SEO": {
+      "main": [[{ "node": "Merge", "type": "main", "index": 1 }]]
+    },
+    "Merge": {
+      "main": [[{ "node": "Validate & Normalize Draft", "type": "main", "index": 0 }]]
+    },
+    "Validate & Normalize Draft": {
       "main": [[{ "node": "Upload Image to Presigned URL", "type": "main", "index": 0 }]]
     },
     "Upload Image to Presigned URL": {

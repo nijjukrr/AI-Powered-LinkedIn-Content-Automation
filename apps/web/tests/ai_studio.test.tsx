@@ -143,25 +143,33 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     assert.ok(html.includes("Gemini 503"));
   });
 
-  it("validates workflows/saas_content_generation.json has 9 nodes, single image, Crypto HMAC credential, and zero $env usage", () => {
+  it("validates workflows/saas_content_generation.json reuses source AI nodes (gpt-5.5, Gemini, SEO, Merge), Crypto HMAC credential, and zero $env usage", () => {
     const wfPath = path.resolve(import.meta.dirname, "../../../workflows/saas_content_generation.json");
     const rawJson = fs.readFileSync(wfPath, "utf-8");
     const wf = JSON.parse(rawJson);
 
     assert.equal(wf.active, false);
-    assert.equal(wf.nodes.length, 9);
+    assert.equal(wf.nodes.length, 14);
     assert.ok(!/\$env\b/.test(rawJson), "n8n Cloud workflow must not depend on unsupported $env variables");
 
     const nodeTypes = wf.nodes.map((n: any) => n.type);
     assert.ok(!nodeTypes.some((t: string) => /linkedIn|telegram/i.test(t)), "SaaS generation workflow must contain no LinkedIn or Telegram nodes");
-    assert.ok(!nodeTypes.includes("n8n-nodes-base.merge"), "Single-image workflow must not contain merge node");
 
     const openAiNodes = wf.nodes.filter((n: any) => n.type === "@n8n/n8n-nodes-langchain.lmChatOpenAi");
     const geminiNodes = wf.nodes.filter((n: any) => n.type === "@n8n/n8n-nodes-langchain.googleGemini");
-    assert.equal(openAiNodes.length, 1);
-    assert.equal(openAiNodes[0].parameters.model.value, "gpt-5.6-luna");
+    assert.equal(openAiNodes.length, 2);
+    assert.equal(openAiNodes[0].parameters.model.value, "gpt-5.5");
+    assert.equal(openAiNodes[1].parameters.model.value, "gpt-5.5");
     assert.equal(geminiNodes.length, 1);
     assert.equal(geminiNodes[0].parameters.modelId.value, "models/gemini-3.1-flash-image");
+
+    const mergeNode = wf.nodes.find((n: any) => n.type === "n8n-nodes-base.merge");
+    assert.ok(mergeNode);
+    assert.equal(mergeNode.parameters.mode, "combine");
+    assert.equal(mergeNode.parameters.combineBy, "combineByPosition");
+    assert.equal(wf.connections["Gemini Image Generator"].main[0][0].index, 0);
+    assert.equal(wf.connections["Hashtag generator /SEO"].main[0][0].index, 1);
+    assert.equal(wf.connections["Merge"].main[0][0].node, "Validate & Normalize Draft");
 
     const triggerNode = wf.nodes.find((n: any) => n.id === "m3-webhook-trigger");
     assert.equal(triggerNode.parameters.authentication, "headerAuth");
