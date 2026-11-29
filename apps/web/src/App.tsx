@@ -10,24 +10,20 @@ import { ScheduleManager } from "./components/ScheduleManager";
 import { ResearchManager } from "./components/ResearchManager";
 import { AiStudioManager } from "./components/AiStudioManager";
 import { api } from "./api/client";
-import type { PublishingSchedule } from "./types/api";
+import type { PublishingSchedule, GenerationJob } from "./types/api";
 
 type Health = "checking" | "online" | "offline";
-
-const recentPosts = [
-  { title: "Your portfolio is not a collection of certificates", date: "Today · 9:30 AM", status: "Draft", tone: "draft", reach: "—" },
-  { title: "Five ways to make your first internship count", date: "Yesterday · 4:00 PM", status: "Published", tone: "published", reach: "1.2k" },
-  { title: "What recruiters actually learn from GitHub", date: "Nov 26 · 6:00 PM", status: "Scheduled", tone: "scheduled", reach: "—" }
-];
 
 export function Dashboard() {
   const { user, logout } = useAuth();
   const [currentTab, setCurrentTab] = useState<"overview" | "research" | "studio">("overview");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [health, setHealth] = useState<Health>("checking");
-  const [topic, setTopic] = useState("");
+  const [command, setCommand] = useState("");
   const [generating, setGenerating] = useState(false);
   const [message, setMessage] = useState("");
+  const [jobs, setJobs] = useState<GenerationJob[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
   const [schedules, setSchedules] = useState<PublishingSchedule[]>([]);
   const [schedulesLoading, setSchedulesLoading] = useState(false);
 
@@ -51,29 +47,54 @@ export function Dashboard() {
     }
   }, []);
 
+  const loadJobs = useCallback(async () => {
+    setJobsLoading(true);
+    try {
+      const data = await api.getGenerations();
+      setJobs(data.jobs);
+    } catch {
+      setJobs([]);
+    } finally {
+      setJobsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     if (user) {
       loadSchedules();
+      loadJobs();
     }
-  }, [user, loadSchedules]);
+  }, [user, loadSchedules, loadJobs]);
 
   async function generateDraft() {
-    if (topic.trim().length < 3) {
-      setMessage("Enter a topic with at least 3 characters.");
+    const text = command.trim();
+    if (text.length < 3) {
+      setMessage("Enter a topic or a clear instruction with at least 3 characters.");
       return;
     }
     setGenerating(true);
     setMessage("");
     try {
-      const response = await fetch("/api/posts/generate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ topic, audience: "Students and early-career professionals", tone: "conversational" })
+      const scheduleIntent = /\b(schedule|daily|every day|at \d{1,2}(:\d{2})?\s*(am|pm)?)\b/i.test(text);
+      const publishIntent = /\b(publish|post it|post now|automatic|auto.?publish)\b/i.test(text);
+      if (scheduleIntent || publishIntent) {
+        setMessage("This request includes scheduling or publishing. The current command flow creates drafts only; it will not publish or schedule automatically. Configure a schedule below and review the publishing integration status before enabling live actions.");
+        return;
+      }
+      const result = await api.createGeneration({
+        topic: text,
+        audience: "Students and early-career professionals",
+        tone: "conversational, practical, and insightful",
+        executionMode: "PLATFORM_FREE",
+        idempotencyKey: `dashboard_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
       });
-      const data = await response.json();
-      setMessage(data.message ?? data.error ?? "Request completed.");
-    } catch {
-      setMessage("Could not reach the backend. Check that the API is running.");
+      setMessage(result.job.status === "COMPLETED"
+        ? "Generated a LinkedIn draft with one image. Open AI Content Studio to review and edit it."
+        : `Generation submitted. Current status: ${result.job.status}. Open AI Content Studio for progress.`);
+      setCommand("");
+      await loadJobs();
+    } catch (error) {
+      setMessage(error instanceof Error ? error.message : "Could not start generation. Check your API and n8n configuration.");
     } finally {
       setGenerating(false);
     }
@@ -195,7 +216,7 @@ export function Dashboard() {
                   <button className="outline" onClick={() => setCurrentTab("research")}>
                     <Search size={15}/> Research with TinyFish
                   </button>
-                  <button className="primary" onClick={() => document.getElementById("topic")?.focus()}>
+                  <button className="primary" onClick={() => document.getElementById("dashboard-command")?.focus()}>
                     <Plus size={17}/> Create a post
                   </button>
                 </div>
@@ -204,14 +225,14 @@ export function Dashboard() {
               <section className="stats">
                 <div className="stat-card">
                   <div className="stat-top"><span>Posts created</span><FileText size={17}/></div>
-                  <strong>24</strong>
-                  <small><span className="positive">↑ 12%</span> vs. last month</small>
+                  <strong>{jobs.length}</strong>
+                  <small>Saved generation jobs</small>
                   <div className="sparkline"><i/><i/><i/><i/><i/><i/><i/><i/></div>
                 </div>
                 <div className="stat-card">
                   <div className="stat-top"><span>Published</span><Send size={17}/></div>
-                  <strong>18</strong>
-                  <small><span className="positive">↑ 8%</span> vs. last month</small>
+                  <strong>{jobs.filter((job) => job.status === "COMPLETED").length}</strong>
+                  <small>Generation jobs completed</small>
                   <div className="barline"><i/><i/><i/><i/><i/><i/><i/><i/></div>
                 </div>
                 <div className="stat-card">
@@ -226,7 +247,7 @@ export function Dashboard() {
                     <span className={health === "online" ? "status-dot online" : "status-dot"}/>
                     {health === "checking" ? "Checking" : health === "online" ? "Connected" : "Offline"}
                   </strong>
-                  <small>{health === "online" ? "API health check passed" : "Connect the local API server"}</small>
+                  <small>{health === "online" ? "API healthy; n8n status not verified" : "Connect the local API server"}</small>
                   <div className="connection-line"/>
                 </div>
               </section>
@@ -241,15 +262,15 @@ export function Dashboard() {
                     </div>
                     <div className="icon-orb"><Sparkles size={19}/></div>
                   </div>
-                  <label htmlFor="topic">YOUR TOPIC OR IDEA</label>
-                  <textarea id="topic" value={topic} onChange={(event) => setTopic(event.target.value)} placeholder="e.g. Why building projects matters more than collecting certificates..."/>
+                  <label htmlFor="dashboard-command">YOUR INSTRUCTION</label>
+                  <textarea id="dashboard-command" value={command} onChange={(event) => setCommand(event.target.value)} placeholder="e.g. Create a LinkedIn post about AI trends for software students. Keep it practical and engaging."/>
                   <div className="prompt-chips">
                     <button onClick={() => setTopic("How students can build a strong GitHub portfolio")}>✦ Student career</button>
                     <button onClick={() => setTopic("Lessons from building an AI automation project")}>✦ Project lessons</button>
                     <button onClick={() => setTopic("Skills recruiters look for in fresh graduates")}>✦ Career insights</button>
                   </div>
                   <div className="composer-footer">
-                    <span><span className="green-dot"/> TinyFish Research + n8n AI engine</span>
+                    <span><span className="green-dot"/> M3 draft generation · TinyFish research available separately</span>
                     <div style={{ display: "flex", gap: 8 }}>
                       <button
                         className="outline"
@@ -260,7 +281,7 @@ export function Dashboard() {
                         <Search size={14}/> Research topic ↗
                       </button>
                       <button className="primary" onClick={generateDraft} disabled={generating}>
-                        {generating ? "Checking..." : "Generate post"} <Sparkles size={16}/>
+                        {generating ? "Submitting..." : "Generate draft"} <Sparkles size={16}/>
                       </button>
                     </div>
                   </div>
@@ -271,33 +292,33 @@ export function Dashboard() {
                   <div className="panel-heading">
                     <div>
                       <div className="eyebrow">AUTOMATION PIPELINE</div>
-                      <h2>Your workflow</h2>
-                      <p>Your n8n engine, connected to your PostgreSQL schedules.</p>
+                      <h2>Automation connections</h2>
+                      <p>Backend status is monitored here; external workflow activation is not verified.</p>
                     </div>
                     <div className="n8n-mark">n8n</div>
                   </div>
                   <div className="workflow-visual">
                     <div className="flow-node">
                       <div className="flow-icon purple"><CalendarDays size={17}/></div>
-                      <div><b>Schedule trigger</b><small>{activeSchedulesCount} active database trigger(s)</small></div>
+                      <div><b>Schedule trigger</b><small>{activeSchedulesCount} enabled schedule record(s); dispatcher not verified</small></div>
                       <span className="mini-check">✓</span>
                     </div>
                     <div className="flow-connector"/>
                     <div className="flow-node">
                       <div className="flow-icon blue"><WandSparkles size={17}/></div>
-                      <div><b>AI content generation</b><small>Gemini & AI Agent orchestration</small></div>
+                      <div><b>AI content generation</b><small>M3 generation workflow in repository</small></div>
                       <span className="mini-check">✓</span>
                     </div>
                     <div className="flow-connector"/>
                     <div className="flow-node">
                       <div className="flow-icon orange"><Send size={17}/></div>
-                      <div><b>LinkedIn publishing</b><small>Configured per schedule in database</small></div>
+                      <div><b>LinkedIn publishing</b><small>Publishing integration not yet verified</small></div>
                       <span className="mini-check">✓</span>
                     </div>
                   </div>
                   <div className="workflow-footer">
-                    <span><span className="status-dot online"/> Workflow configured in n8n</span>
-                    <button className="text-button">View setup ↗</button>
+                    <span><span className="status-dot"/> n8n activation requires manual verification</span>
+                    <button className="text-button" onClick={() => setCurrentTab("studio")}>Open AI Studio ↗</button>
                   </div>
                 </div>
               </section>
@@ -313,7 +334,7 @@ export function Dashboard() {
                 <div className="posts-header">
                   <div>
                     <div className="eyebrow">CONTENT LIBRARY</div>
-                    <h2>Recent posts</h2>
+                    <h2>Recent generation jobs</h2>
                   </div>
                   <button className="outline">View all posts ↗</button>
                 </div>
@@ -324,20 +345,21 @@ export function Dashboard() {
                         <th>POST</th>
                         <th>DATE</th>
                         <th>STATUS</th>
-                        <th>REACH</th>
+                        <th>OUTPUT</th>
                         <th/>
                       </tr>
                     </thead>
                     <tbody>
-                      {recentPosts.map((post) => (
-                        <tr key={post.title}>
-                          <td><b>{post.title}</b><small>LinkedIn · Text + image</small></td>
-                          <td>{post.date}</td>
-                          <td><span className={`pill ${post.tone}`}>{post.status}</span></td>
-                          <td>{post.reach}</td>
-                          <td><button className="dots">···</button></td>
+                      {jobs.slice(0, 5).map((job) => (
+                        <tr key={job.id}>
+                          <td><b>{job.post?.title || job.topic}</b><small>Generation · {job.executionMode}</small></td>
+                          <td>{new Date(job.createdAt).toLocaleString()}</td>
+                          <td><span className={`pill ${job.status === "COMPLETED" ? "published" : job.status === "FAILED" ? "draft" : "scheduled"}`}>{job.status.replaceAll("_", " ")}</span></td>
+                          <td>{job.images.filter((image) => image.status === "READY").length} image(s)</td>
+                          <td><button className="text-button" onClick={() => setCurrentTab("studio")}>Open</button></td>
                         </tr>
                       ))}
+                      {!jobsLoading && jobs.length === 0 && <tr><td colSpan={5}>No generation jobs yet. Start with a command above.</td></tr>}
                     </tbody>
                   </table>
                 </div>
