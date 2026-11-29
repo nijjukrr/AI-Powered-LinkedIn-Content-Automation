@@ -69,12 +69,15 @@ jobs:
       - name: Validate workflow and example JSON syntax
         run: |
           python -m json.tool workflows/linkedin_content_automation.json > /dev/null
+          python -m json.tool workflows/webhook_ingress_verifier.json > /dev/null
           python -m json.tool examples/sample-topic-output.json > /dev/null
           python -m json.tool examples/sample-post-output.json > /dev/null
           python -m json.tool examples/sample-hashtag-output.json > /dev/null
 
       - name: Run direct Node.js unit tests on Code node logic
-        run: node --test tests/test_validate_post.test.js
+        run: |
+          node --test tests/test_validate_post.test.js
+          node --test tests/test_webhook_ingress.test.js
 
       - name: Run automated workflow, schema, security, and link tests
         run: python -m unittest discover -s tests -v

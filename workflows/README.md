@@ -6,7 +6,8 @@ This directory contains the n8n workflow export for **AI-Powered LinkedIn Conten
 
 | File | Purpose | Tracked in Git? |
 | :--- | :--- | :--- |
-| [`linkedin_content_automation.json`](linkedin_content_automation.json) | Sanitized, import-ready n8n workflow JSON with all personal IDs and credential IDs replaced by placeholders. | Yes |
+| [`linkedin_content_automation.json`](linkedin_content_automation.json) | Sanitized, import-ready n8n workflow JSON with all personal IDs and credential IDs replaced by placeholders (preserves original 15-node personal publishing pipeline). | Yes |
+| [`webhook_ingress_verifier.json`](webhook_ingress_verifier.json) | Dedicated fail-closed n8n ingress security workflow. Verifies raw-body HMAC-SHA256 signatures, validates timestamps (< 300s), and enforces atomic PostgreSQL nonce deduplication before forwarding to downstream actions. | Yes |
 | `original_workflow.local.json` | Unmodified local reference export (contains local instance/account IDs). | **No** (excluded via `.gitignore`) |
 
 ## Sanitization Summary

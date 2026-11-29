@@ -1,0 +1,241 @@
+{
+  "name": "LinkedIn AI Studio - Webhook Ingress Verifier",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "api/v1/trigger",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "e1a90f82-35bd-4ab9-a4fb-f49551f33701",
+      "name": "Webhook Ingress Trigger",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        200,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst input = $input.first();\nconst headers = input.json.headers || {};\nconst rawBody = input.json.rawBody || (typeof input.json.body === 'string' ? input.json.body : JSON.stringify(input.json.body || {}));\n\nconst secret = $env.N8N_WEBHOOK_SECRET;\nconst allowedKeyIds = ($env.N8N_ALLOWED_KEY_IDS || 'primary').split(',').map(s => s.trim());\n\nconst signature = headers['x-signature-sha256'];\nconst timestampStr = headers['x-request-timestamp'];\nconst nonce = headers['x-nonce'];\nconst keyId = headers['x-key-id'] || 'primary';\n\n// 1. Validate required security headers\nif (!signature || !timestampStr || !nonce) {\n  return [{\n    json: {\n      verified: false,\n      errorStatus: 401,\n      errorMessage: 'Missing required security headers (x-signature-sha256, x-request-timestamp, x-nonce)'\n    }\n  }];\n}\n\nif (!secret) {\n  return [{\n    json: {\n      verified: false,\n      errorStatus: 500,\n      errorMessage: 'Server webhook secret is unconfigured'\n    }\n  }];\n}\n\n// 2. Validate timestamp freshness (clock-skew window <= 300,000 ms)\nconst timestamp = parseInt(timestampStr, 10);\nconst now = Date.now();\nif (Number.isNaN(timestamp) || Math.abs(now - timestamp) > 300000) {\n  return [{\n    json: {\n      verified: false,\n      errorStatus: 401,\n      errorMessage: 'Timestamp expired or clock skew exceeded tolerance (max 300s)'\n    }\n  }];\n}\n\n// 3. Validate key identifier against allowed key ring\nif (!allowedKeyIds.includes(keyId)) {\n  return [{\n    json: {\n      verified: false,\n      errorStatus: 401,\n      errorMessage: `Unsupported or untrusted key identifier: ${keyId}`\n    }\n  }];\n}\n\n// 4. Verify HMAC-SHA256 signature over exact raw body bytes in constant time\nconst canonicalString = `${timestampStr}.${nonce}.${rawBody}`;\nconst expectedSignature = crypto.createHmac('sha256', secret).update(canonicalString, 'utf8').digest('hex');\n\nconst sigBuffer = Buffer.from(signature, 'hex');\nconst expectedBuffer = Buffer.from(expectedSignature, 'hex');\n\nif (sigBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(sigBuffer, expectedBuffer)) {\n  return [{\n    json: {\n      verified: false,\n      errorStatus: 403,\n      errorMessage: 'Invalid webhook HMAC signature'\n    }\n  }];\n}\n\n// 5. Emit verified result. NEVER expose or leak the secret.\nlet parsedPayload;\ntry {\n  parsedPayload = typeof input.json.body === 'object' && input.json.body !== null ? input.json.body : JSON.parse(rawBody);\n} catch {\n  parsedPayload = { raw: rawBody };\n}\n\nreturn [{\n  json: {\n    verified: true,\n    keyId,\n    nonce,\n    timestamp,\n    payload: parsedPayload\n  }\n}];"
+      },
+      "id": "b2c3d4e5-6789-40ab-bcde-f12345678901",
+      "name": "Verify HMAC & Timestamp",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        450,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json.verified }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "id": "c3d4e5f6-7890-41bc-cdef-123456789012",
+      "name": "Is Signature Valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        700,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "INSERT INTO \"WebhookNonce\" (\"nonce\", \"source\", \"expiresAt\", \"createdAt\") VALUES ('{{ $json.nonce }}', 'n8n_ingress', NOW() + INTERVAL '1 hour', NOW()) ON CONFLICT (\"nonce\") DO NOTHING RETURNING \"nonce\";"
+      },
+      "id": "d4e5f6a7-8901-42cd-defa-234567890123",
+      "name": "Atomic Nonce Deduplication",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.5,
+      "position": [
+        950,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.nonce }}",
+              "operation": "isNotEmpty"
+            }
+          ]
+        }
+      },
+      "id": "e5f6a7b8-9012-43de-efab-345678901234",
+      "name": "Is Nonce Fresh?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: \"accepted\", message: \"Webhook signature and nonce verified successfully\", nonce: $('Verify HMAC & Timestamp').item.json.nonce }) }}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "f6a7b8c9-0123-44ef-fabc-456789012345",
+      "name": "Respond HTTP 202 Accepted",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1450,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: \"Replay detected: nonce has already been processed\" }) }}",
+        "options": {
+          "responseCode": 409
+        }
+      },
+      "id": "a7b8c9d0-1234-45fa-abcd-567890123456",
+      "name": "Respond HTTP 409 Conflict",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1450,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ error: $json.errorMessage }) }}",
+        "options": {
+          "responseCode": "={{ $json.errorStatus }}"
+        }
+      },
+      "id": "b8c9d0e1-2345-46ab-bcde-678901234567",
+      "name": "Respond Auth Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        950,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": "YOUR_DOWNSTREAM_WORKFLOW_ID",
+        "options": {}
+      },
+      "id": "c9d0e1f2-3456-47bc-cdef-789012345678",
+      "name": "Forward to Downstream Workflow",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1,
+      "position": [
+        1700,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook Ingress Trigger": {
+      "main": [
+        [
+          {
+            "node": "Verify HMAC & Timestamp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify HMAC & Timestamp": {
+      "main": [
+        [
+          {
+            "node": "Is Signature Valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Signature Valid?": {
+      "main": [
+        [
+          {
+            "node": "Atomic Nonce Deduplication",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond Auth Error",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Atomic Nonce Deduplication": {
+      "main": [
+        [
+          {
+            "node": "Is Nonce Fresh?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is Nonce Fresh?": {
+      "main": [
+        [
+          {
+            "node": "Respond HTTP 202 Accepted",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond HTTP 409 Conflict",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond HTTP 202 Accepted": {
+      "main": [
+        [
+          {
+            "node": "Forward to Downstream Workflow",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false
+}
