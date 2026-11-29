@@ -29,17 +29,8 @@ export const getJwtSecret = (): string => {
   return secret;
 };
 
-/**
- * Validates and retrieves the 256-bit master encryption key for AES-256-GCM.
- * Supports 64-character hex strings (32 bytes) or 44-character base64 strings.
- */
-export const getEncryptionKey = (): Buffer => {
-  const rawKey = process.env.ENCRYPTION_KEY;
-  if (!rawKey || typeof rawKey !== "string") {
-    throw new Error("ENCRYPTION_KEY must be configured with a 256-bit key (64 hex characters or 32-byte base64)");
-  }
-
-  const trimmed = rawKey.trim();
+function parseKeyMaterial(raw: string, context: string): Buffer {
+  const trimmed = raw.trim();
   let keyBuffer: Buffer;
 
   if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
@@ -47,14 +38,79 @@ export const getEncryptionKey = (): Buffer => {
   } else if (trimmed.length === 44 && /^[A-Za-z0-9+/]+={0,2}$/.test(trimmed)) {
     keyBuffer = Buffer.from(trimmed, "base64");
   } else {
-    throw new Error("ENCRYPTION_KEY must be a valid 256-bit key (64 hex characters or 32-byte base64)");
+    throw new Error(`${context} must be a valid 256-bit key (64 hex characters or 32-byte base64)`);
   }
 
   if (keyBuffer.length !== 32) {
-    throw new Error("ENCRYPTION_KEY must be exactly 32 bytes (256 bits)");
+    throw new Error(`${context} must be exactly 32 bytes (256 bits)`);
   }
 
   return keyBuffer;
+}
+
+export interface KeyRing {
+  primaryKeyId: string;
+  keys: Map<string, Buffer>;
+}
+
+/**
+ * Validates and retrieves the active encryption key ring for AES-256-GCM.
+ * Supports:
+ *   1. ENCRYPTION_KEY_RING: JSON string mapping keyId to 256-bit key string (e.g. {"k1":"...", "k2":"..."})
+ *   2. ENCRYPTION_KEY: Single 256-bit key string mapped to keyId "primary"
+ * Optional ENCRYPTION_PRIMARY_KEY_ID specifies which keyId is used for new encryptions.
+ */
+export const getKeyRing = (): KeyRing => {
+  const rawRing = process.env.ENCRYPTION_KEY_RING?.trim();
+  const rawSingleKey = process.env.ENCRYPTION_KEY?.trim();
+
+  const keys = new Map<string, Buffer>();
+
+  if (rawRing) {
+    let parsed: Record<string, string>;
+    try {
+      parsed = JSON.parse(rawRing);
+    } catch {
+      throw new Error("ENCRYPTION_KEY_RING must be a valid JSON object mapping keyId to key string");
+    }
+
+    for (const [keyId, keyVal] of Object.entries(parsed)) {
+      if (!keyId || typeof keyVal !== "string") continue;
+      keys.set(keyId, parseKeyMaterial(keyVal, `Key in ENCRYPTION_KEY_RING [${keyId}]`));
+    }
+  } else if (rawSingleKey) {
+    keys.set("primary", parseKeyMaterial(rawSingleKey, "ENCRYPTION_KEY"));
+  }
+
+  if (keys.size === 0) {
+    throw new Error("ENCRYPTION_KEY or ENCRYPTION_KEY_RING must be configured with at least one 256-bit key");
+  }
+
+  const configuredPrimary = process.env.ENCRYPTION_PRIMARY_KEY_ID?.trim();
+  let primaryKeyId = configuredPrimary || (keys.has("primary") ? "primary" : Array.from(keys.keys())[0]);
+
+  if (!keys.has(primaryKeyId)) {
+    throw new Error(`Configured primary key ID '${primaryKeyId}' not found in active key ring`);
+  }
+
+  return { primaryKeyId, keys };
+};
+
+/**
+ * Validates and retrieves a 256-bit encryption key buffer.
+ * If keyId is specified, retrieves that specific key from the key ring.
+ * If omitted, retrieves the active primary key.
+ */
+export const getEncryptionKey = (keyId?: string): { keyBuffer: Buffer; keyId: string } => {
+  const ring = getKeyRing();
+  const targetId = keyId ?? ring.primaryKeyId;
+  const keyBuffer = ring.keys.get(targetId);
+
+  if (!keyBuffer) {
+    throw new Error(`Encryption key with identifier '${targetId}' not found in key ring`);
+  }
+
+  return { keyBuffer, keyId: targetId };
 };
 
 /**

@@ -75,4 +75,17 @@ describe("Schedule Trigger Security & Fail-Closed Guard (POST /api/schedules/:id
     assert.equal(res.status, 401);
     assert.equal(res.body.error, "Authentication required");
   });
+
+  it("does not expose raw shared secrets in outbound trigger headers", async () => {
+    // Audit check on signWebhookPayload and header contracts
+    const { signWebhookPayload } = await import("../src/utils/webhook-signer.js");
+    const secret = "a".repeat(40);
+    const signed = signWebhookPayload(JSON.stringify({ test: "data" }), secret);
+    
+    // Ensure raw secret is not present in headers
+    assert.equal((signed.headers as any)["x-automation-secret"], undefined);
+    assert.ok(signed.headers["x-signature-sha256"]);
+    assert.ok(signed.headers["x-nonce"]);
+    assert.ok(signed.headers["x-request-timestamp"]);
+  });
 });

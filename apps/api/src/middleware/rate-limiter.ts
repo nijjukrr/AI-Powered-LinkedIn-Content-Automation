@@ -12,7 +12,24 @@ interface ClientRecord {
   resetTime: number;
 }
 
-export class MemoryRateLimitStore {
+/**
+ * Rate Limit Store Interface.
+ *
+ * In single-instance local development environments, MemoryRateLimitStore is used.
+ * In multi-instance or containerized production clusters, distributed rate-limiting
+ * requires a shared store (e.g., Redis via rate-limit-redis or a PostgreSQL shared table)
+ * so multiple server instances share client request counters.
+ */
+export interface RateLimitStore {
+  increment(key: string, windowMs: number): Promise<{ count: number; resetTime: number }> | { count: number; resetTime: number };
+  reset(): Promise<void> | void;
+}
+
+/**
+ * DEVELOPMENT-ONLY in-memory rate-limit store.
+ * WARNING: Counters reset upon process restart and are NOT shared across multiple server instances.
+ */
+export class MemoryRateLimitStore implements RateLimitStore {
   private store: Map<string, ClientRecord> = new Map();
 
   increment(key: string, windowMs: number): { count: number; resetTime: number } {

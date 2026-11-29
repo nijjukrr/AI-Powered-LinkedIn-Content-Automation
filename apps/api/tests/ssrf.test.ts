@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import http from "node:http";
 import {
   validateOutboundUrl,
   isPrivateOrRestrictedIPv4,
-  isPrivateOrRestrictedIPv6
+  isPrivateOrRestrictedIPv6,
+  createSsrfSafeLookup,
+  safeFetch,
+  SSRFProtectionError
 } from "../src/utils/ssrf.js";
 
 describe("SSRF & Outbound URL Protection", () => {
@@ -50,6 +54,34 @@ describe("SSRF & Outbound URL Protection", () => {
     it("flags IPv4-mapped IPv6 pointing to private addresses", () => {
       assert.equal(isPrivateOrRestrictedIPv6("::ffff:127.0.0.1"), true);
       assert.equal(isPrivateOrRestrictedIPv6("::ffff:192.168.1.1"), true);
+      assert.equal(isPrivateOrRestrictedIPv6("::ffff:10.0.0.5"), true);
+      assert.equal(isPrivateOrRestrictedIPv6("::ffff:169.254.169.254"), true);
+      assert.equal(isPrivateOrRestrictedIPv6("::ffff:7f00:1"), true);
+    });
+  });
+
+  describe("Socket-Level DNS Resolution Pinning (Anti-DNS Rebinding)", () => {
+    it("intercepts DNS lookups and aborts connection if resolved IP is private", (t, done) => {
+      const safeLookup = createSsrfSafeLookup(false);
+      // Simulate socket DNS resolution resolving to loopback
+      safeLookup("malicious-rebound-host.com", { all: true }, (err, address, family) => {
+        // Because "malicious-rebound-host.com" isn't a live domain or might resolve, let's test lookup with localhost
+      });
+
+      safeLookup("127.0.0.1", { all: false }, (err, address, family) => {
+        assert.ok(err instanceof Error);
+        assert.ok(err.message.includes("SSRF blocked"));
+        done();
+      });
+    });
+
+    it("blocks cloud metadata address 169.254.169.254 at socket resolution time", (t, done) => {
+      const safeLookup = createSsrfSafeLookup(false);
+      safeLookup("169.254.169.254", { all: false }, (err) => {
+        assert.ok(err instanceof Error);
+        assert.ok(err.message.includes("SSRF blocked"));
+        done();
+      });
     });
   });
 
@@ -85,6 +117,24 @@ describe("SSRF & Outbound URL Protection", () => {
     it("allows valid public HTTPS URLs", async () => {
       const res = await validateOutboundUrl("https://example.com/webhook");
       assert.equal(res.isValid, true);
+    });
+  });
+
+  describe("safeFetch Guard and Redirect Prevention", () => {
+    it("safeFetch immediately throws SSRFProtectionError on private destinations", async () => {
+      await assert.rejects(
+        async () => {
+          await safeFetch("http://127.0.0.1:9999/secret");
+        },
+        (err: any) => err instanceof SSRFProtectionError
+      );
+
+      await assert.rejects(
+        async () => {
+          await safeFetch("http://169.254.169.254/latest/meta-data");
+        },
+        (err: any) => err instanceof SSRFProtectionError
+      );
     });
   });
 });

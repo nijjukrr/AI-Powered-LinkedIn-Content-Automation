@@ -1,5 +1,8 @@
 import dns from "node:dns/promises";
+import dnsCallback from "node:dns";
 import net from "node:net";
+import http from "node:http";
+import https from "node:https";
 import { isProduction } from "../config/env.js";
 
 export class SSRFProtectionError extends Error {
@@ -7,6 +10,48 @@ export class SSRFProtectionError extends Error {
     super(message);
     this.name = "SSRFProtectionError";
   }
+}
+
+/**
+ * Custom DNS lookup interceptor that validates resolved IP at socket connection time,
+ * defeating Time-of-Check to Time-of-Use (TOCTOU) DNS rebinding attacks.
+ */
+export function createSsrfSafeLookup(allowLocalhost: boolean) {
+  return (
+    hostname: string,
+    options: any,
+    callback: (err: Error | null, address: string, family: number) => void
+  ) => {
+    dnsCallback.lookup(hostname, options, (err, address, family) => {
+      if (err) return callback(err, address, family);
+      if (isRestrictedIp(address, allowLocalhost)) {
+        return callback(
+          new SSRFProtectionError(`SSRF blocked: prohibited destination IP resolved at connection time: ${address}`),
+          address,
+          family
+        );
+      }
+      return callback(null, address, family);
+    });
+  };
+}
+
+/**
+ * Creates an HTTP/HTTPS Agent that intercepts the socket's DNS lookup directly,
+ * preventing Time-of-Check to Time-of-Use (TOCTOU) DNS rebinding attacks.
+ */
+export function createPinnedAgent(isHttps: boolean, allowLocalhost: boolean) {
+  const lookup = createSsrfSafeLookup(allowLocalhost);
+  return isHttps ? new https.Agent({ lookup }) : new http.Agent({ lookup });
+}
+
+export interface SafeFetchResponse {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  headers: Headers;
+  json: <T = any>() => Promise<T>;
+  text: () => Promise<string>;
 }
 
 /**
@@ -42,11 +87,15 @@ export function isPrivateOrRestrictedIPv4(ip: string): boolean {
 }
 
 /**
- * Checks if an IPv6 address is loopback, unique local, or link-local.
+ * Checks if an IPv6 address is loopback, unique local, link-local, or IPv4-mapped private.
  */
 export function isPrivateOrRestrictedIPv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
-  // ::1 - Loopback
+  const normalized = ip.toLowerCase().trim();
+
+  // :: or 0:0:0:0:0:0:0:0 - Unspecified address
+  if (normalized === "::" || normalized === "0:0:0:0:0:0:0:0") return true;
+
+  // ::1 or 0:0:0:0:0:0:0:1 - Loopback
   if (normalized === "::1" || normalized === "0:0:0:0:0:0:0:1") return true;
 
   // fe80::/10 - Link-local
@@ -59,15 +108,44 @@ export function isPrivateOrRestrictedIPv6(ip: string): boolean {
     return true;
   }
 
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1)
-  if (normalized.startsWith("::ffff:")) {
-    const ipv4 = normalized.slice(7);
-    if (net.isIPv4(ipv4)) {
-      return isPrivateOrRestrictedIPv4(ipv4);
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (normalized.includes("ffff:")) {
+    const afterFfff = normalized.slice(normalized.indexOf("ffff:") + 5);
+    if (net.isIPv4(afterFfff)) {
+      return isPrivateOrRestrictedIPv4(afterFfff);
+    }
+    const hexSegments = afterFfff.split(":");
+    if (hexSegments.length === 2) {
+      const part1 = parseInt(hexSegments[0], 16);
+      const part2 = parseInt(hexSegments[1], 16);
+      if (!Number.isNaN(part1) && !Number.isNaN(part2)) {
+        const b1 = (part1 >> 8) & 0xff;
+        const b2 = part1 & 0xff;
+        const b3 = (part2 >> 8) & 0xff;
+        const b4 = part2 & 0xff;
+        const convertedIpv4 = `${b1}.${b2}.${b3}.${b4}`;
+        return isPrivateOrRestrictedIPv4(convertedIpv4);
+      }
     }
   }
 
   return false;
+}
+
+export function isRestrictedIp(ip: string, allowLocalhostInDev: boolean = false): boolean {
+  if (net.isIPv4(ip)) {
+    if (allowLocalhostInDev && !isProduction() && ip.startsWith("127.")) {
+      return false;
+    }
+    return isPrivateOrRestrictedIPv4(ip);
+  }
+  if (net.isIPv6(ip)) {
+    if (allowLocalhostInDev && !isProduction() && (ip === "::1" || ip === "0:0:0:0:0:0:0:1")) {
+      return false;
+    }
+    return isPrivateOrRestrictedIPv6(ip);
+  }
+  return true; // Not a valid IP, block
 }
 
 export interface ValidateUrlOptions {
@@ -148,44 +226,111 @@ export async function validateOutboundUrl(
 }
 
 /**
- * Executes a fetch request with strict SSRF pre-validation and manual redirect re-checking.
+ * Executes a network request bound directly to a DNS-intercepted Agent,
+ * guaranteeing that DNS rebinding and redirect bypasses are rejected at socket connect time.
  */
 export async function safeFetch(
   rawUrl: string,
   init?: RequestInit,
-  options?: ValidateUrlOptions
-): Promise<Response> {
+  options?: ValidateUrlOptions,
+  redirectCount: number = 0
+): Promise<SafeFetchResponse> {
+  if (redirectCount > 3) {
+    throw new SSRFProtectionError("Too many redirects (exceeded limit of 3)");
+  }
+
   const validation = await validateOutboundUrl(rawUrl, options);
   if (!validation.isValid) {
     throw new SSRFProtectionError(validation.reason ?? "Outbound request rejected by SSRF guard");
   }
 
-  // Fetch with manual redirect handling to prevent redirect-based SSRF bypasses
-  const response = await fetch(rawUrl, {
-    ...init,
-    redirect: "manual"
-  });
+  const parsedUrl = new URL(rawUrl);
+  const isHttps = parsedUrl.protocol === "https:";
+  const allowLocalhost = Boolean(options?.allowLocalhostInDev && !isProduction());
 
-  // If redirect received (301, 302, 307, 308), re-validate target Location
-  if ([301, 302, 303, 307, 308].includes(response.status)) {
-    const location = response.headers.get("location");
-    if (!location) {
-      throw new SSRFProtectionError("Redirect received without Location header");
+  const agent = createPinnedAgent(isHttps, allowLocalhost);
+
+  return new Promise<SafeFetchResponse>((resolve, reject) => {
+    const transport = isHttps ? https : http;
+    const method = init?.method ?? "GET";
+    const headers: Record<string, string> = {};
+
+    if (init?.headers) {
+      if (typeof (init.headers as any).forEach === "function") {
+        (init.headers as any).forEach((v: string, k: string) => {
+          headers[k] = v;
+        });
+      } else if (typeof init.headers === "object") {
+        Object.assign(headers, init.headers);
+      }
     }
 
-    // Resolve relative redirects against original URL
-    const targetUrl = new URL(location, rawUrl).toString();
-    const redirectValidation = await validateOutboundUrl(targetUrl, options);
-    if (!redirectValidation.isValid) {
-      throw new SSRFProtectionError(`Redirect destination rejected by SSRF guard: ${redirectValidation.reason}`);
-    }
+    const req = transport.request(
+      parsedUrl,
+      {
+        method,
+        headers,
+        agent,
+        timeout: 15000
+      },
+      async (res) => {
+        const statusCode = res.statusCode ?? 500;
 
-    // Follow verified redirect
-    return fetch(targetUrl, {
-      ...init,
-      redirect: "manual"
+        // Manual redirect handling with recursive validation
+        if ([301, 302, 303, 307, 308].includes(statusCode)) {
+          const location = res.headers.location;
+          if (!location) {
+            return reject(new SSRFProtectionError("Redirect response received without Location header"));
+          }
+          const targetUrl = new URL(location, rawUrl).toString();
+          res.resume(); // drain response
+          try {
+            const redirectedResponse = await safeFetch(targetUrl, init, options, redirectCount + 1);
+            return resolve(redirectedResponse);
+          } catch (redirectErr) {
+            return reject(redirectErr);
+          }
+        }
+
+        const chunks: Buffer[] = [];
+        res.on("data", (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
+        res.on("end", () => {
+          const bodyBuffer = Buffer.concat(chunks);
+          const responseHeaders = new Headers();
+          for (const [key, val] of Object.entries(res.headers)) {
+            if (val !== undefined) {
+              if (Array.isArray(val)) val.forEach((v) => responseHeaders.append(key, v));
+              else responseHeaders.set(key, val);
+            }
+          }
+
+          const responseObj: SafeFetchResponse = {
+            ok: statusCode >= 200 && statusCode < 300,
+            status: statusCode,
+            statusText: res.statusMessage ?? "",
+            headers: responseHeaders,
+            text: async () => bodyBuffer.toString("utf8"),
+            json: async <T = any>() => JSON.parse(bodyBuffer.toString("utf8")) as T
+          };
+
+          resolve(responseObj);
+        });
+        res.on("error", (err) => reject(err));
+      }
+    );
+
+    req.on("error", (err) => reject(err));
+    req.on("timeout", () => {
+      req.destroy();
+      reject(new Error("Request timed out after 15 seconds"));
     });
-  }
 
-  return response;
+    if (init?.body) {
+      if (typeof init.body === "string" || Buffer.isBuffer(init.body)) {
+        req.write(init.body);
+      }
+    }
+
+    req.end();
+  });
 }

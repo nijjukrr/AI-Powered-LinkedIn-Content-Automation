@@ -346,7 +346,7 @@ app.post("/api/schedules/:id/trigger", auth, triggerRateLimiter, async (req, res
           "x-request-timestamp": signed.headers["x-request-timestamp"],
           "x-nonce": signed.headers["x-nonce"],
           "x-signature-sha256": signed.headers["x-signature-sha256"],
-          "x-automation-secret": webhookConfig.webhookSecret
+          "x-key-id": "primary"
         },
         body: rawPayload
       },
