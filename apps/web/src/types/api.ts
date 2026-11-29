@@ -9,9 +9,6 @@ export interface User {
 
 export interface AuthResponse {
   user: User;
-  accessToken?: string;
-  tokenType?: string;
-  expiresIn?: number;
 }
 
 export interface PublishingSchedule {

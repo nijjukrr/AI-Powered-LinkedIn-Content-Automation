@@ -10,13 +10,40 @@ import { z } from "zod";
 const app = express();
 const prisma = new PrismaClient();
 
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN ?? "http://localhost:5173";
+
 app.use(helmet());
 app.use(cors({
-  origin: process.env.CLIENT_ORIGIN ?? "http://localhost:5173",
+  origin: CLIENT_ORIGIN,
   credentials: true
 }));
 app.use(cookieParser());
 app.use(express.json({ limit: "1mb" }));
+
+// CSRF Protection Middleware for state-changing requests using cookie authentication
+const csrfProtection: RequestHandler = (req, res, next) => {
+  // Safe methods do not mutate state
+  if (["GET", "HEAD", "OPTIONS"].includes(req.method)) {
+    return next();
+  }
+
+  const origin = req.header("origin");
+  const secFetchSite = req.header("sec-fetch-site");
+
+  // In production, reject cross-site requests
+  if (process.env.NODE_ENV === "production" && secFetchSite === "cross-site") {
+    return res.status(403).json({ error: "Cross-site request rejected" });
+  }
+
+  // Validate Origin header if present
+  if (origin && origin !== CLIENT_ORIGIN) {
+    return res.status(403).json({ error: "Invalid request origin" });
+  }
+
+  return next();
+};
+
+app.use(csrfProtection);
 
 const JWT_SECRET = process.env.JWT_SECRET;
 const requireJwtSecret = () => {
@@ -34,6 +61,60 @@ const getAuthCookieOptions = (): CookieOptions => ({
   maxAge: 8 * 60 * 60 * 1000, // 8 hours in ms
   path: "/"
 });
+
+// Standard Cron Expression Validator (5 standard fields: minute, hour, day-of-month, month, day-of-week)
+export const isValidCronExpression = (cron: string): boolean => {
+  if (!cron || typeof cron !== "string") return false;
+  const parts = cron.trim().split(/\s+/);
+  if (parts.length !== 5) return false;
+
+  const validateField = (field: string, min: number, max: number): boolean => {
+    // Wildcard or step
+    if (field === "*") return true;
+    if (field.startsWith("*/")) {
+      const step = parseInt(field.slice(2), 10);
+      return !isNaN(step) && step > 0 && step <= max;
+    }
+    // Lists: 1,2,3 or ranges: 1-5
+    const subparts = field.split(",");
+    for (const sub of subparts) {
+      if (sub.includes("-")) {
+        const [startStr, endStr] = sub.split("-");
+        const start = parseInt(startStr, 10);
+        const end = parseInt(endStr, 10);
+        if (isNaN(start) || isNaN(end) || start < min || end > max || start > end) {
+          return false;
+        }
+      } else {
+        const val = parseInt(sub, 10);
+        if (isNaN(val) || val < min || val > max) {
+          return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  const [minute, hour, dom, month, dow] = parts;
+  return (
+    validateField(minute, 0, 59) &&
+    validateField(hour, 0, 23) &&
+    validateField(dom, 1, 31) &&
+    validateField(month, 1, 12) &&
+    validateField(dow, 0, 7) // 0 or 7 = Sunday
+  );
+};
+
+// IANA Timezone Validator
+export const isValidTimezone = (tz: string): boolean => {
+  if (!tz || typeof tz !== "string") return false;
+  try {
+    Intl.DateTimeFormat(undefined, { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 const auth: RequestHandler = (req, res, next) => {
   const header = req.header("authorization");
@@ -69,8 +150,23 @@ const loginSchema = z.object({
 
 const scheduleCreateSchema = z.object({
   name: z.string().trim().min(2).max(100),
-  timezone: z.string().trim().min(1).max(80).default("Asia/Kolkata"),
-  cronExpression: z.string().trim().min(5).max(100),
+  timezone: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .default("Asia/Kolkata")
+    .refine((tz) => isValidTimezone(tz), {
+      message: "Invalid IANA timezone identifier"
+    }),
+  cronExpression: z
+    .string()
+    .trim()
+    .min(5)
+    .max(100)
+    .refine((cron) => isValidCronExpression(cron), {
+      message: "Invalid 5-field cron expression (format: minute hour dom month dow)"
+    }),
   enabled: z.boolean().default(true),
   publishingMode: z.enum(["AUTO_PUBLISH", "REQUIRE_APPROVAL"]).default("REQUIRE_APPROVAL")
 });
@@ -93,7 +189,7 @@ app.post("/api/auth/register", async (req, res, next) => {
     });
     const token = jwt.sign({}, secret, { subject: user.id, expiresIn: "8h" });
     res.cookie(COOKIE_NAME, token, getAuthCookieOptions());
-    return res.status(201).json({ user, accessToken: token, tokenType: "Bearer", expiresIn: 28800 });
+    return res.status(201).json({ user });
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "P2002") {
       return res.status(409).json({ error: "An account with this email already exists" });
@@ -114,10 +210,7 @@ app.post("/api/auth/login", async (req, res, next) => {
     const token = jwt.sign({}, secret, { subject: user.id, expiresIn: "8h" });
     res.cookie(COOKIE_NAME, token, getAuthCookieOptions());
     return res.json({
-      user: { id: user.id, email: user.email, displayName: user.displayName },
-      accessToken: token,
-      tokenType: "Bearer",
-      expiresIn: 28800
+      user: { id: user.id, email: user.email, displayName: user.displayName }
     });
   } catch (error) {
     return next(error);
