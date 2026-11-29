@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   Search,
   Globe,
@@ -66,26 +66,38 @@ export const ResearchManager: React.FC<ResearchManagerProps> = ({
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [expandedSourceIds, setExpandedSourceIds] = useState<Record<string, boolean>>({});
 
-  const loadSessions = useCallback(async () => {
+  const activeSessionRef = useRef<ResearchSession | null>(initialActiveSession);
+  activeSessionRef.current = activeSession;
+  const researchingRef = useRef(false);
+  researchingRef.current = researching;
+
+  const loadSessions = useCallback(async (autoSelect = false, isCancelled?: () => boolean) => {
     setLoadingSessions(true);
     try {
       const data = await api.getResearchSessions();
+      if (isCancelled?.()) return;
       setSessions(data.sessions);
-      // Auto-select latest session if activeSession is null and sessions exist
-      if (data.sessions.length > 0 && !activeSession) {
-        // Fetch full details of the most recent session
+      // Auto-select latest completed session on initial mount if none selected and no run is in flight
+      if (autoSelect && data.sessions.length > 0 && !activeSessionRef.current && !researchingRef.current) {
         const full = await api.getResearchSession(data.sessions[0].id);
+        if (isCancelled?.() || activeSessionRef.current || researchingRef.current) return;
         setActiveSession(full.session);
       }
     } catch {
       // Fallback
     } finally {
-      setLoadingSessions(false);
+      if (!isCancelled?.()) {
+        setLoadingSessions(false);
+      }
     }
-  }, [activeSession]);
+  }, []);
 
   useEffect(() => {
-    loadSessions();
+    let cancelled = false;
+    loadSessions(true, () => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [loadSessions]);
 
   const handleSelectSession = async (id: string) => {
@@ -200,9 +212,13 @@ export const ResearchManager: React.FC<ResearchManagerProps> = ({
 
       const res = await api.startResearch(payload);
       setActiveSession(res.session);
-      setSuccess("Research completed successfully via TinyFish API.");
-      // Refresh session list
-      loadSessions();
+      if (res.session.status === "FAILED") {
+        setError(res.session.error || "Research failed during TinyFish execution.");
+      } else {
+        setSuccess("Research completed successfully via TinyFish API.");
+      }
+      // Refresh session history list without overwriting activeSession
+      loadSessions(false);
     } catch (err: unknown) {
       if (err instanceof ApiError) {
         setError(err.message);
@@ -601,7 +617,7 @@ export const ResearchManager: React.FC<ResearchManagerProps> = ({
           </div>
           <button
             className="outline"
-            onClick={loadSessions}
+            onClick={() => loadSessions(false)}
             disabled={loadingSessions}
             style={{ display: "flex", alignItems: "center", gap: 6 }}
           >
