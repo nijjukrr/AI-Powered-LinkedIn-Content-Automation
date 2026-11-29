@@ -56,7 +56,8 @@ describe("LinkedIn Studio API & Security Hardening", () => {
       assert.equal(response.body.message, "Successfully logged out");
       const setCookie = response.headers["set-cookie"];
       assert.ok(setCookie);
-      assert.ok(setCookie.some((c: string) => c.includes("access_token=;") || c.includes("Max-Age=0")));
+      const cookies = Array.isArray(setCookie) ? setCookie : [setCookie];
+      assert.ok(cookies.some((c: string) => c.includes("access_token=;") || c.includes("Max-Age=0")));
     });
 
     it("validates registration before accessing the database", async () => {

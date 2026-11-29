@@ -534,8 +534,7 @@ describe("M3 Entitlement Lease Renewal, Stale Callback Rejection & S3 Env Readin
         prisma,
         storageService: new StorageService({ s3Config: null, allowLocalFallback: true }),
         entitlementService,
-        nonceService: new NonceService(prisma),
-        fetchFn: async () => new Response(JSON.stringify({ ok: true }), { status: 200 })
+        nonceService: new NonceService(prisma)
       });
 
       const job = await prisma.generationJob.create({

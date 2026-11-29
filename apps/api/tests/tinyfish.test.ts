@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it, beforeEach, afterEach } from "node:test";
-import { TinyFishService, type TinyFishSearchResult, type TinyFishFetchResult } from "../src/services/tinyfish-service.js";
+import { TinyFishService, type TinyFishSearchResult } from "../src/services/tinyfish-service.js";
 
 describe("TinyFish Research Service (M2)", () => {
   const originalFetch = globalThis.fetch;
@@ -96,8 +96,7 @@ describe("TinyFish Research Service (M2)", () => {
       globalThis.fetch = async (url: string | URL | Request) => {
         const urlStr = url.toString();
         if (urlStr.includes("api.search.tinyfish.ai")) {
-          const mockSearch: TinyFishSearchResult = {
-            query: "AI Agents 2026",
+          const mockSearch: Record<string, unknown> = {
             results: [
               {
                 title: "The Rise of Autonomous AI Agents",
@@ -118,7 +117,7 @@ describe("TinyFish Research Service (M2)", () => {
         }
 
         if (urlStr.includes("api.fetch.tinyfish.ai")) {
-          const mockFetch: TinyFishFetchResult = {
+          const mockFetch: Record<string, unknown> = {
             results: [
               {
                 url: "https://techblog.com/ai-agents-2026",

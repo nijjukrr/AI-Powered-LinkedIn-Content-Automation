@@ -192,7 +192,7 @@ describe("M3 AI Provider Adapters (Mocked HTTP)", () => {
           );
         }
       });
-      await geminiAdapter.generateImage("AIza-valid-test-key-1234", "Test prompt", 1);
+      await geminiAdapter.generateImage("AIza-valid-test-key-1234", "Test prompt");
       assert.ok(geminiUrl.includes("gemini-3.1-flash-image-custom:generateContent"));
     } finally {
       if (prevOpenAi === undefined) delete process.env.OPENAI_TEXT_MODEL;
