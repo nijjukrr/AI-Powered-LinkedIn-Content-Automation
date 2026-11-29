@@ -30,3 +30,6 @@ __pycache__/
 dist/
 *.tsbuildinfo
 
+# Neon CLI local link metadata
+.neon
+
