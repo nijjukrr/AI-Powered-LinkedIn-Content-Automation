@@ -5,6 +5,7 @@
   "workspaces": ["apps/api", "apps/web"],
   "scripts": {
     "dev:api": "npm run dev --workspace @linkedin-studio/api",
+    "mock:n8n": "npm run mock:n8n --workspace @linkedin-studio/api",
     "dev:web": "npm run dev --workspace @linkedin-studio/web",
     "build:api": "npm run build --workspace @linkedin-studio/api",
     "build:web": "npm run build --workspace @linkedin-studio/web",

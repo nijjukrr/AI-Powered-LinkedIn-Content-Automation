@@ -768,7 +768,7 @@ export class GenerationService {
       }
 
       return nextJob;
-    });
+    }, { timeout: 15000 });
 
     return updatedJob;
   }
