@@ -222,6 +222,40 @@ Step-by-step setup, LinkedIn Developer Portal callback configuration, n8n produc
 
 ---
 
-## 13. License
+## 13. Project Evolution — Seven Engineering Milestones (M1–M7)
+
+LinkedIn Studio evolved through seven progressive engineering milestones from a standalone n8n automation workflow into a full-stack AI content creation and LinkedIn publishing platform (`Research → Generate → Refine → Review → Publish → Manage`).
+
+### M1 – Security Foundation & System Reliability
+- Strengthened backend request validation, `HttpOnly` JWT cookie authentication, CSRF `Origin` checks, and rate limiting.
+- Implemented fail-closed webhook handling with `HMAC-SHA256` signature verification and PostgreSQL-backed `WebhookNonce` replay protection.
+
+### M2 – Intelligent Web Research
+- Integrated **TinyFish** (`TinyFishService`) for `AUTO`, `MANUAL`, and `COMBINED` web research and content extraction.
+- Added URL validation, DNS-rebinding SSRF protection (`safeFetch`), and a 10,000-character content-size guard connected to generation prompts.
+
+### M3 – AI-Powered Content & Image Generation
+- Integrated **n8n Cloud** (`workflows/saas_content_generation.json`) for asynchronous generation orchestration, alongside encrypted BYOK support for OpenAI and Google Gemini.
+- Enforced structured generation of exactly **1 post and 1 image (`variationIndex: 1`)** per job, backed by Neon S3-compatible object storage, presigned upload/preview URLs, signed callbacks, and an isolated local `mock:n8n` server for deterministic E2E testing.
+
+### M4 – LinkedIn OAuth 2.0 & Direct Publishing
+- Implemented 3-legged LinkedIn OAuth 2.0 (`openid`, `profile`, `email`, `w_member_social`) with single-use SHA-256 `state` binding, AES-256-GCM encrypted token storage, and clean account disconnection.
+- Integrated LinkedIn's official `POST /rest/posts` and `POST /rest/images?action=initializeUpload` APIs with explicit user confirmation, `idempotencyKey` deduplication, and persistent publishing history.
+
+### M5 – Draft Management & Content Refinement
+- Enabled full draft editing and persistence (`title`, `body`, `hashtags`, `selectedImageId`) with live LinkedIn post and media preview before publishing.
+- Added retry and entitlement-refund recovery paths for failed or partial generation jobs.
+
+### M6 – Scheduling & Workflow Management
+- Implemented user-scoped `PublishingSchedule` CRUD management (5-field cron + IANA timezone validation) and manual n8n webhook triggers.
+- Preserved Telegram delivery alerts in the standalone `workflows/linkedin_content_automation.json` workflow; automated background cron publishing directly to LinkedIn remains a future enhancement.
+
+### M7 – Dashboard, Integration & Quality Finalization
+- Unified Research, AI Content Studio, Draft Editor, LinkedIn Connection/Publishing, Publishing History, and Schedules inside the React 19 dashboard with a red-and-black theme and an optional server-side `OWNER_APPROVAL_PASSWORD` gate.
+- Validated with automated backend, frontend, Node, and Python test suites, GitHub Actions CI, portfolio documentation, and Vercel + Render deployment preparation.
+
+---
+
+## 14. License
 
 This project is licensed under the **MIT License** — see [`LICENSE`](LICENSE).
