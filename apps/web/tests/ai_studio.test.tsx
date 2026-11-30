@@ -154,7 +154,7 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
 
     const validateInputNode = wf.nodes.find((n: any) => n.id === "m3-validate-input");
     assert.ok(validateInputNode);
-    assert.ok(validateInputNode.parameters.jsCode.includes("liver-idaho-bye-manor.trycloudflare.com"));
+    assert.ok(validateInputNode.parameters.jsCode.includes("russia-penguin-compaq-engaged.trycloudflare.com"));
     const prepareNode = wf.nodes.find((n: any) => n.id === "m3-prepare-callback");
     assert.ok(prepareNode.parameters.jsCode.includes("crypto.randomUUID()"));
 
