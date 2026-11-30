@@ -186,6 +186,59 @@ export interface DraftUpdateInput {
   selectedImageId?: string | null;
 }
 
+export type LinkedInConnectionStatus = "CONNECTED" | "DISCONNECTED" | "EXPIRED" | "REVOKED";
+export type LinkedInPublishStatus =
+  | "DRAFT"
+  | "READY_TO_PUBLISH"
+  | "PUBLISHING"
+  | "PUBLISHED"
+  | "PUBLISH_FAILED";
+
+export interface LinkedInConnectionInfo {
+  connected: boolean;
+  status: LinkedInConnectionStatus;
+  linkedinMemberId?: string;
+  authorUrn?: string;
+  displayName?: string | null;
+  email?: string | null;
+  profileImageUrl?: string | null;
+  scopes: string[];
+  tokenExpiresAt?: string;
+  hasRefreshToken: boolean;
+  updatedAt?: string;
+}
+
+export interface LinkedInPublishRecord {
+  id: string;
+  userId: string;
+  generatedPostId?: string | null;
+  jobId?: string | null;
+  idempotencyKey: string;
+  authorUrn: string;
+  title: string;
+  body: string;
+  hashtags: string[];
+  imageStorageKey?: string | null;
+  linkedinImageUrn?: string | null;
+  linkedinPostUrn?: string | null;
+  linkedinPostUrl?: string | null;
+  status: LinkedInPublishStatus;
+  errorMessage?: string | null;
+  publishedAt?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LinkedInPublishInput {
+  generationJobId?: string;
+  title: string;
+  body: string;
+  hashtags: string[];
+  includeImage?: boolean;
+  idempotencyKey: string;
+  confirmed: true;
+}
+
 export class ApiError extends Error {
   public status: number;
   public details?: unknown;

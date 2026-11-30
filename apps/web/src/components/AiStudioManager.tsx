@@ -12,7 +12,10 @@ import {
   ShieldCheck,
   FileText,
   Layers,
-  Clock
+  Clock,
+  Send,
+  ExternalLink,
+  Unlink
 } from "lucide-react";
 import { api } from "../api/client";
 import {
@@ -21,6 +24,8 @@ import {
   type ExecutionMode,
   type FreeGenerationEntitlement,
   type GenerationJob,
+  type LinkedInConnectionInfo,
+  type LinkedInPublishRecord,
   type ProviderConnection,
   type ResearchSession
 } from "../types/api";
@@ -31,6 +36,8 @@ export interface AiStudioManagerProps {
   initialEntitlement?: FreeGenerationEntitlement | null;
   initialProviders?: ProviderConnection[];
   initialResearchSessions?: ResearchSession[];
+  initialLinkedInConnection?: LinkedInConnectionInfo | null;
+  initialPublishHistory?: LinkedInPublishRecord[];
 }
 
 export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
@@ -38,7 +45,9 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
   initialActiveJob = null,
   initialEntitlement = null,
   initialProviders = [],
-  initialResearchSessions = []
+  initialResearchSessions = [],
+  initialLinkedInConnection = null,
+  initialPublishHistory = []
 }) => {
   const [entitlement, setEntitlement] = useState<FreeGenerationEntitlement | null>(initialEntitlement);
   const [providers, setProviders] = useState<ProviderConnection[]>(initialProviders);
@@ -76,6 +85,18 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
+  // LinkedIn OAuth & Publishing State
+  const [linkedinConnection, setLinkedinConnection] = useState<LinkedInConnectionInfo | null>(
+    initialLinkedInConnection
+  );
+  const [linkedinConnecting, setLinkedinConnecting] = useState(false);
+  const [showDisconnectConfirm, setShowDisconnectConfirm] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [publishHistory, setPublishHistory] = useState<LinkedInPublishRecord[]>(initialPublishHistory);
+  const [showPublishConfirm, setShowPublishConfirm] = useState(false);
+  const [includeImageOnPublish, setIncludeImageOnPublish] = useState(true);
+  const [publishing, setPublishing] = useState(false);
+
   const activeJobRef = useRef<GenerationJob | null>(initialActiveJob);
   activeJobRef.current = activeJob;
 
@@ -96,11 +117,13 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
 
   const loadStudioData = useCallback(async (autoSelectLatest = false, isCancelled?: () => boolean) => {
     try {
-      const [entRes, provRes, resRes, jobsRes] = await Promise.all([
+      const [entRes, provRes, resRes, jobsRes, liConnRes, liPostsRes] = await Promise.all([
         api.getEntitlement(),
         api.getProviders(),
         api.getResearchSessions(),
-        api.getGenerations()
+        api.getGenerations(),
+        api.getLinkedInStatus().catch(() => ({ connection: null })),
+        api.getLinkedInPosts().catch(() => ({ posts: [] }))
       ]);
       if (isCancelled?.()) return;
 
@@ -108,6 +131,8 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
       setProviders(provRes.providers);
       setResearchSessions(resRes.sessions.filter((s) => s.status === "COMPLETED"));
       setJobs(jobsRes.jobs);
+      if (liConnRes.connection) setLinkedinConnection(liConnRes.connection);
+      setPublishHistory(liPostsRes.posts);
 
       if (autoSelectLatest && jobsRes.jobs.length > 0 && !activeJobRef.current) {
         setActiveJob(jobsRes.jobs[0]);
@@ -125,6 +150,16 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
   useEffect(() => {
     let cancelled = false;
     loadStudioData(true, () => cancelled);
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const liStatus = params.get("linkedin");
+      const liErr = params.get("linkedin_error");
+      if (liStatus === "connected") {
+        setSuccess("LinkedIn account connected successfully.");
+      } else if (liErr) {
+        setError(liErr);
+      }
+    }
     return () => {
       cancelled = true;
     };
@@ -302,6 +337,71 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
     }
   };
 
+  const handleConnectLinkedIn = async () => {
+    setError(null);
+    setSuccess(null);
+    setLinkedinConnecting(true);
+    try {
+      const { authUrl } = await api.getLinkedInAuthUrl("/");
+      if (typeof window !== "undefined") {
+        window.location.assign(authUrl);
+      }
+    } catch (err: unknown) {
+      setLinkedinConnecting(false);
+      setError(err instanceof ApiError ? err.message : "Failed to start LinkedIn OAuth connection.");
+    }
+  };
+
+  const handleDisconnectLinkedIn = async () => {
+    setError(null);
+    setSuccess(null);
+    setDisconnecting(true);
+    try {
+      const res = await api.disconnectLinkedIn();
+      setLinkedinConnection(res.connection);
+      setShowDisconnectConfirm(false);
+      setSuccess("LinkedIn account disconnected and tokens cleared.");
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : "Failed to disconnect LinkedIn account.");
+    } finally {
+      setDisconnecting(false);
+    }
+  };
+
+  const handlePublishToLinkedIn = async () => {
+    if (!activeJob?.post) return;
+    setError(null);
+    setSuccess(null);
+    setPublishing(true);
+    try {
+      const tagsArray = draftHashtags
+        .split(/[\s,]+/)
+        .map((t) => t.trim())
+        .filter(Boolean);
+      const idempotencyKey = `li_pub_${activeJob.id}_${Date.now()}`;
+      const res = await api.publishToLinkedIn({
+        generationJobId: activeJob.id,
+        title: draftTitle.trim(),
+        body: draftBody.trim(),
+        hashtags: tagsArray,
+        includeImage: Boolean(includeImageOnPublish && selectedPreviewImg),
+        idempotencyKey,
+        confirmed: true
+      });
+      setShowPublishConfirm(false);
+      setSuccess(
+        res.record.linkedinPostUrn
+          ? `Published to LinkedIn (${res.record.linkedinPostUrn}).`
+          : "Published to LinkedIn."
+      );
+      await loadStudioData(false);
+    } catch (err: unknown) {
+      setError(err instanceof ApiError ? err.message : "Failed to publish post to LinkedIn.");
+    } finally {
+      setPublishing(false);
+    }
+  };
+
   const openAiConn = providers.find((p) => p.provider === "OPENAI");
   const geminiConn = providers.find((p) => p.provider === "GEMINI");
   const selectedPreviewImg = activeJob?.images.find((i) => i.id === selectedImageId && i.status === "READY");
@@ -327,12 +427,106 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
         </div>
       )}
 
+      {/* LinkedIn Account Connection Card */}
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <div className="panel-heading" style={{ marginBottom: 10 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+            <svg width="24" height="24" viewBox="0 0 24 24" aria-label="LinkedIn logo" role="img">
+              <rect width="24" height="24" rx="4" fill="#0A66C2" />
+              <path
+                fill="#FFFFFF"
+                d="M7.5 10v7H5v-7h2.5zm-1.25-4a1.45 1.45 0 110 2.9 1.45 1.45 0 010-2.9zM19 13.1V17h-2.5v-3.5c0-.9-.32-1.5-1.13-1.5-.62 0-.98.42-1.14.82-.06.15-.08.35-.08.56V17H11.65s.03-6.4 0-7h2.5v1c.33-.51.92-1.24 2.25-1.24 1.64 0 2.6 1.08 2.6 3.34z"
+              />
+            </svg>
+            <div>
+              <div className="eyebrow">LINKEDIN INTEGRATION</div>
+              <h2 style={{ margin: 0 }}>
+                {linkedinConnection?.connected ? "Connected LinkedIn Account" : "Connect LinkedIn Account"}
+              </h2>
+            </div>
+          </div>
+          {linkedinConnection?.connected ? (
+            <span className="meta-pill status completed">CONNECTED</span>
+          ) : (
+            <span className="meta-pill mode">{linkedinConnection?.status || "DISCONNECTED"}</span>
+          )}
+        </div>
+
+        {linkedinConnection?.connected ? (
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              {linkedinConnection.profileImageUrl && (
+                <img
+                  src={linkedinConnection.profileImageUrl}
+                  alt={linkedinConnection.displayName || "LinkedIn profile"}
+                  style={{ width: 42, height: 42, borderRadius: "50%", objectFit: "cover" }}
+                />
+              )}
+              <div>
+                <strong>{linkedinConnection.displayName || linkedinConnection.authorUrn}</strong>
+                <div style={{ fontSize: 12, opacity: 0.8 }}>
+                  Scopes: {linkedinConnection.scopes.join(", ") || "openid, profile, w_member_social"}
+                  {linkedinConnection.tokenExpiresAt && (
+                    <> · Expires {new Date(linkedinConnection.tokenExpiresAt).toLocaleDateString()}</>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div>
+              {!showDisconnectConfirm ? (
+                <button
+                  type="button"
+                  className="outline"
+                  onClick={() => setShowDisconnectConfirm(true)}
+                >
+                  <Unlink size={13} /> Disconnect
+                </button>
+              ) : (
+                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                  <span style={{ fontSize: 12 }}>Revoke stored token?</span>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={disconnecting}
+                    onClick={handleDisconnectLinkedIn}
+                  >
+                    {disconnecting ? "Disconnecting..." : "Confirm Disconnect"}
+                  </button>
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={disconnecting}
+                    onClick={() => setShowDisconnectConfirm(false)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
+            <p style={{ margin: 0, fontSize: 13, opacity: 0.85, maxWidth: 620 }}>
+              Authorize LinkedIn via OAuth 2.0 (<code>openid</code>, <code>profile</code>, <code>email</code>, <code>w_member_social</code>) to publish approved drafts and images directly to your LinkedIn profile.
+            </p>
+            <button
+              type="button"
+              className="primary"
+              disabled={linkedinConnecting}
+              onClick={handleConnectLinkedIn}
+            >
+              {linkedinConnecting ? "Redirecting to LinkedIn..." : "Connect LinkedIn"}
+            </button>
+          </div>
+        )}
+      </div>
+
       {/* Entitlement & Provider Settings Bar */}
       <div className="panel studio-status-bar">
         <div className="studio-status-left">
           <div className="eyebrow">M3 AI CONTENT STUDIO · DRAFTS ONLY</div>
           <div className="entitlement-row">
-            <ShieldCheck size={16} color="#9b8cff" />
+            <ShieldCheck size={16} color="#ef4444" />
             <span>Free Generation Entitlement:</span>
             <span className={`entitlement-pill ${(entitlement?.status || "AVAILABLE").toLowerCase()}`}>
               {entitlement?.status || "AVAILABLE"}
@@ -688,11 +882,72 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
                   />
                 </div>
 
-                <div style={{ marginTop: 14, display: "flex", justifyContent: "flex-end" }}>
+                <div style={{ marginTop: 14, display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "flex-end" }}>
                   <button type="submit" className="primary" disabled={savingDraft}>
                     <Save size={14} /> {savingDraft ? "Saving..." : "Save Draft"}
                   </button>
+                  <button
+                    type="button"
+                    className="outline"
+                    disabled={!linkedinConnection?.connected || publishing}
+                    title={
+                      linkedinConnection?.connected
+                        ? "Review and publish this draft to LinkedIn"
+                        : "Connect your LinkedIn account first"
+                    }
+                    onClick={() => setShowPublishConfirm(true)}
+                  >
+                    <Send size={14} /> Publish to LinkedIn
+                  </button>
                 </div>
+
+                {showPublishConfirm && (
+                  <div
+                    role="dialog"
+                    aria-label="Confirm LinkedIn Publish"
+                    style={{
+                      marginTop: 14,
+                      padding: 14,
+                      borderRadius: 8,
+                      border: "1px solid rgba(10, 102, 194, 0.45)",
+                      background: "rgba(10, 102, 194, 0.08)"
+                    }}
+                  >
+                    <strong style={{ display: "block", marginBottom: 6 }}>Confirm Publish to LinkedIn</strong>
+                    <p style={{ margin: "0 0 10px", fontSize: 13 }}>
+                      This will publish <strong>{draftTitle || "your draft"}</strong> to{" "}
+                      <strong>{linkedinConnection?.displayName || linkedinConnection?.authorUrn}</strong>.
+                    </p>
+                    {selectedPreviewImg && (
+                      <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 13, marginBottom: 10 }}>
+                        <input
+                          type="checkbox"
+                          checked={includeImageOnPublish}
+                          onChange={(e) => setIncludeImageOnPublish(e.target.checked)}
+                        />
+                        Include selected generated image
+                      </label>
+                    )}
+                    <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+                      <button
+                        type="button"
+                        className="outline"
+                        disabled={publishing}
+                        onClick={() => setShowPublishConfirm(false)}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="primary"
+                        disabled={publishing}
+                        onClick={handlePublishToLinkedIn}
+                      >
+                        {publishing ? "Publishing..." : "Confirm & Publish"}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </form>
 
               <div className="linkedin-preview-card">
@@ -765,6 +1020,75 @@ export const AiStudioManager: React.FC<AiStudioManagerProps> = ({
                     <td><span className={`meta-pill status ${job.status.toLowerCase()}`}>{job.status}</span></td>
                     <td>{job.images.filter((i) => i.status === "READY").length}/1</td>
                     <td><small>{new Date(job.createdAt).toLocaleDateString()}</small></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* LinkedIn Publishing History */}
+      <div className="panel studio-history-panel" style={{ marginTop: 16 }}>
+        <div className="panel-heading" style={{ marginBottom: 14 }}>
+          <div>
+            <div className="eyebrow">PUBLISHING HISTORY</div>
+            <h2>LinkedIn Publications</h2>
+          </div>
+        </div>
+
+        {publishHistory.length === 0 ? (
+          <div className="empty-schedules">
+            <Send size={24} style={{ color: "#454f6b", margin: "0 auto 10px" }} />
+            <p>No LinkedIn publications yet. Save and review a draft, then click Publish to LinkedIn.</p>
+          </div>
+        ) : (
+          <div className="sessions-table-wrap">
+            <table className="sessions-table">
+              <thead>
+                <tr>
+                  <th>POST</th>
+                  <th>ACCOUNT</th>
+                  <th>STATUS</th>
+                  <th>LINKEDIN ID</th>
+                  <th>TIMESTAMP</th>
+                </tr>
+              </thead>
+              <tbody>
+                {publishHistory.map((rec) => (
+                  <tr key={rec.id} className="session-row">
+                    <td>
+                      <strong>{rec.title}</strong>
+                      {rec.errorMessage && (
+                        <small style={{ color: "#f87171", display: "block" }}>{rec.errorMessage}</small>
+                      )}
+                    </td>
+                    <td><small>{rec.authorUrn}</small></td>
+                    <td>
+                      <span className={`meta-pill status ${rec.status.toLowerCase()}`}>{rec.status}</span>
+                    </td>
+                    <td>
+                      {rec.linkedinPostUrn ? (
+                        rec.linkedinPostUrl ? (
+                          <a
+                            href={rec.linkedinPostUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                          >
+                            <small>{rec.linkedinPostUrn}</small>
+                            <ExternalLink size={12} />
+                          </a>
+                        ) : (
+                          <small>{rec.linkedinPostUrn}</small>
+                        )
+                      ) : (
+                        <small>—</small>
+                      )}
+                    </td>
+                    <td>
+                      <small>{new Date(rec.publishedAt || rec.createdAt).toLocaleString()}</small>
+                    </td>
                   </tr>
                 ))}
               </tbody>

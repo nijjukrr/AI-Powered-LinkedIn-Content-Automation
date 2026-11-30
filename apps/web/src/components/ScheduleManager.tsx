@@ -333,7 +333,7 @@ export const ScheduleManager: React.FC<ScheduleManagerProps> = ({
                         <input
                           value={editName}
                           onChange={(e) => setEditName(e.target.value)}
-                          style={{ width: "100%", height: 30, background: "#0a0e1a", border: "1px solid #283147", color: "#fff", borderRadius: 4, padding: "0 6px" }}
+                          style={{ width: "100%", height: 30, background: "#0a0a0d", border: "1px solid #2b2b34", color: "#fff", borderRadius: 4, padding: "0 6px" }}
                         />
                       </label>
                       <label style={{ fontSize: 10, color: "#a8b0c5" }}>
@@ -341,7 +341,7 @@ export const ScheduleManager: React.FC<ScheduleManagerProps> = ({
                         <input
                           value={editCron}
                           onChange={(e) => setEditCron(e.target.value)}
-                          style={{ width: "100%", height: 30, background: "#0a0e1a", border: "1px solid #283147", color: "#fff", borderRadius: 4, padding: "0 6px" }}
+                          style={{ width: "100%", height: 30, background: "#0a0a0d", border: "1px solid #2b2b34", color: "#fff", borderRadius: 4, padding: "0 6px" }}
                         />
                       </label>
                       <label style={{ fontSize: 10, color: "#a8b0c5" }}>
@@ -349,7 +349,7 @@ export const ScheduleManager: React.FC<ScheduleManagerProps> = ({
                         <input
                           value={editTimezone}
                           onChange={(e) => setEditTimezone(e.target.value)}
-                          style={{ width: "100%", height: 30, background: "#0a0e1a", border: "1px solid #283147", color: "#fff", borderRadius: 4, padding: "0 6px" }}
+                          style={{ width: "100%", height: 30, background: "#0a0a0d", border: "1px solid #2b2b34", color: "#fff", borderRadius: 4, padding: "0 6px" }}
                         />
                       </label>
                       <div style={{ display: "flex", gap: 8, marginTop: 4 }}>

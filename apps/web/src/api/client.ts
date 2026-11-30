@@ -13,6 +13,9 @@ import {
   type GenerationCreateInput,
   type DraftUpdateInput,
   type GeneratedPost,
+  type LinkedInConnectionInfo,
+  type LinkedInPublishRecord,
+  type LinkedInPublishInput,
   type User
 } from "../types/api";
 
@@ -49,13 +52,13 @@ export const api = {
   getHealth: () => request<{ status: string; service: string }>("/health"),
 
   // Auth
-  register: (payload: { email: string; password: string; displayName?: string }) =>
+  register: (payload: { email: string; password: string; displayName?: string; ownerApprovalPassword?: string }) =>
     request<AuthResponse>("/auth/register", {
       method: "POST",
       body: JSON.stringify(payload)
     }),
 
-  login: (payload: { email: string; password: string }) =>
+  login: (payload: { email: string; password: string; ownerApprovalPassword?: string }) =>
     request<AuthResponse>("/auth/login", {
       method: "POST",
       body: JSON.stringify(payload)
@@ -151,5 +154,26 @@ export const api = {
     request<{ post: GeneratedPost }>(`/generations/${encodeURIComponent(jobId)}/draft`, {
       method: "PATCH",
       body: JSON.stringify(payload)
-    })
+    }),
+
+  // M4 LinkedIn OAuth 2.0 & Official Posts API Publishing
+  getLinkedInAuthUrl: (redirectAfter = "/") =>
+    request<{ authUrl: string }>(`/auth/linkedin?mode=json&redirectAfter=${encodeURIComponent(redirectAfter)}`),
+
+  getLinkedInStatus: () =>
+    request<{ connection: LinkedInConnectionInfo }>("/auth/linkedin/status"),
+
+  disconnectLinkedIn: () =>
+    request<{ connection: LinkedInConnectionInfo }>("/auth/linkedin", {
+      method: "DELETE"
+    }),
+
+  publishToLinkedIn: (payload: LinkedInPublishInput) =>
+    request<{ record: LinkedInPublishRecord; deduplicated: boolean }>("/linkedin/publish", {
+      method: "POST",
+      body: JSON.stringify(payload)
+    }),
+
+  getLinkedInPosts: () =>
+    request<{ posts: LinkedInPublishRecord[] }>("/linkedin/posts")
 };

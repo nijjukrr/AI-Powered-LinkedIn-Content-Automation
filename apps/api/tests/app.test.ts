@@ -206,5 +206,28 @@ describe("LinkedIn Studio API & Security Hardening", () => {
       assert.equal(response.status, 503);
       assert.equal(response.body.error, "n8n webhook is not configured or secret is invalid");
     });
+
+    it("enforces OWNER_APPROVAL_PASSWORD on register and login when configured", async () => {
+      process.env.OWNER_APPROVAL_PASSWORD = "test-owner-approval-secret";
+      try {
+        const regRes = await request(app)
+          .post("/api/auth/register")
+          .send({ email: "owner-gate@example.com", password: "ValidPassword123!" });
+        assert.equal(regRes.status, 403);
+        assert.equal(regRes.body.code, "OWNER_APPROVAL_REQUIRED");
+
+        const loginRes = await request(app)
+          .post("/api/auth/login")
+          .send({
+            email: "owner-gate@example.com",
+            password: "ValidPassword123!",
+            ownerApprovalPassword: "wrong-approval-password"
+          });
+        assert.equal(loginRes.status, 403);
+        assert.equal(loginRes.body.code, "OWNER_APPROVAL_REQUIRED");
+      } finally {
+        delete process.env.OWNER_APPROVAL_PASSWORD;
+      }
+    });
   });
 });

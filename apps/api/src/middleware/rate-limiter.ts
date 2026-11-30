@@ -137,3 +137,25 @@ export const generationRateLimiter = createRateLimiter({
   },
   message: "Rate limit exceeded for AI content generation. Please wait before trying again."
 });
+
+// 6. LinkedIn OAuth Rate Limiter: 15 minutes window, 20 requests per user/IP
+export const linkedinOAuthRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 20,
+  keyGenerator: (req: Request) => {
+    const userId = (req.res?.locals?.userId as string) ?? req.ip ?? "anonymous";
+    return `linkedin-oauth:${userId}`;
+  },
+  message: "Too many LinkedIn OAuth attempts. Please wait before trying again."
+});
+
+// 7. LinkedIn Publishing Rate Limiter: 15 minutes window, 15 publish attempts per user
+export const linkedinPublishRateLimiter = createRateLimiter({
+  windowMs: 15 * 60 * 1000,
+  maxRequests: 15,
+  keyGenerator: (req: Request) => {
+    const userId = (req.res?.locals?.userId as string) ?? req.ip ?? "anonymous";
+    return `linkedin-publish:${userId}`;
+  },
+  message: "Rate limit exceeded for LinkedIn publishing. Please wait before publishing again."
+});

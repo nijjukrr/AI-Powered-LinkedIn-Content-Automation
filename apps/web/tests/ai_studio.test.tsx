@@ -89,7 +89,48 @@ describe("AiStudioManager Frontend & Workflow Regression Tests (M3)", () => {
     assert.ok(html.includes("Draft Image Selected"));
     assert.ok(html.includes("Save Draft"));
     assert.ok(html.includes("PostgreSQL Indexing"));
-    assert.ok(!/Publish to LinkedIn/i.test(html), "M3 must not render LinkedIn publishing controls");
+    assert.ok(html.includes("Connect LinkedIn"));
+    assert.ok(html.includes("Publish to LinkedIn"));
+    assert.ok(html.includes("LinkedIn Publications"));
+  });
+
+  it("renders connected LinkedIn account and publishing history safely without tokens", () => {
+    const html = renderToStaticMarkup(
+      React.createElement(AiStudioManager, {
+        initialLinkedInConnection: {
+          connected: true,
+          status: "CONNECTED",
+          linkedinMemberId: "member_123",
+          authorUrn: "urn:li:person:member_123",
+          displayName: "Ada Lovelace",
+          scopes: ["openid", "profile", "email", "w_member_social"],
+          tokenExpiresAt: "2027-01-01T00:00:00.000Z",
+          hasRefreshToken: false
+        },
+        initialPublishHistory: [
+          {
+            id: "pub_1",
+            userId: "user_1",
+            idempotencyKey: "idem_pub_1",
+            authorUrn: "urn:li:person:member_123",
+            title: "Launched M4 LinkedIn Integration",
+            body: "Published via official Posts API.",
+            hashtags: ["#LinkedIn"],
+            linkedinPostUrn: "urn:li:share:99887766",
+            linkedinPostUrl: "https://www.linkedin.com/feed/update/urn%3Ali%3Ashare%3A99887766/",
+            status: "PUBLISHED",
+            publishedAt: "2026-11-30T06:00:00.000Z",
+            createdAt: "2026-11-30T06:00:00.000Z",
+            updatedAt: "2026-11-30T06:00:00.000Z"
+          }
+        ]
+      })
+    );
+    assert.ok(html.includes("Ada Lovelace"));
+    assert.ok(html.includes("CONNECTED"));
+    assert.ok(html.includes("Launched M4 LinkedIn Integration"));
+    assert.ok(html.includes("urn:li:share:99887766"));
+    assert.ok(html.includes("PUBLISHED"));
   });
 
   it("renders PARTIAL_FAILED job with Retry and Abandon & Refund controls", () => {

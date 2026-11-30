@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
-import { WandSparkles, Lock, Mail, User, AlertCircle, ArrowRight } from "lucide-react";
+import { WandSparkles, Lock, Mail, User, AlertCircle, ArrowRight, ShieldCheck } from "lucide-react";
 
 export const AuthModal: React.FC = () => {
   const { login, register, error, clearError } = useAuth();
@@ -8,6 +8,8 @@ export const AuthModal: React.FC = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
+  const [showOwnerApproval, setShowOwnerApproval] = useState(false);
+  const [ownerApprovalPassword, setOwnerApprovalPassword] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
 
@@ -29,11 +31,14 @@ export const AuthModal: React.FC = () => {
     setSubmitting(true);
     try {
       if (isRegister) {
-        await register(email, password, displayName || undefined);
+        await register(email, password, displayName || undefined, ownerApprovalPassword || undefined);
       } else {
-        await login(email, password);
+        await login(email, password, ownerApprovalPassword || undefined);
       }
     } catch (err: any) {
+      if (err?.message?.toLowerCase().includes("owner's approval")) {
+        setShowOwnerApproval(true);
+      }
       setLocalError(err.message || "Authentication failed");
     } finally {
       setSubmitting(false);
@@ -113,6 +118,36 @@ export const AuthModal: React.FC = () => {
               />
             </div>
           </div>
+
+          <div className="form-group">
+            <button
+              type="button"
+              className="outline"
+              style={{ width: "100%", justifyContent: "center", gap: 8 }}
+              onClick={() => setShowOwnerApproval((prev) => !prev)}
+              disabled={submitting}
+            >
+              <ShieldCheck size={15} />
+              {showOwnerApproval ? "Hide Owner's Approval Password" : "Owner's Approval"}
+            </button>
+          </div>
+
+          {showOwnerApproval && (
+            <div className="form-group">
+              <label htmlFor="ownerApprovalPassword">Owner&apos;s Approval Password</label>
+              <div className="input-wrap">
+                <ShieldCheck size={16} className="input-icon" />
+                <input
+                  id="ownerApprovalPassword"
+                  type="password"
+                  placeholder="Enter owner's approval password"
+                  value={ownerApprovalPassword}
+                  onChange={(e) => setOwnerApprovalPassword(e.target.value)}
+                  disabled={submitting}
+                />
+              </div>
+            </div>
+          )}
 
           <button type="submit" className="primary auth-submit-btn" disabled={submitting}>
             {submitting ? "Processing..." : isRegister ? "Create Account" : "Sign In"}{" "}

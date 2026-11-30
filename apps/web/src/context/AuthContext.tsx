@@ -6,8 +6,8 @@ interface AuthContextType {
   user: User | null;
   loading: boolean;
   error: string | null;
-  login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string, displayName?: string) => Promise<void>;
+  login: (email: string, password: string, ownerApprovalPassword?: string) => Promise<void>;
+  register: (email: string, password: string, displayName?: string, ownerApprovalPassword?: string) => Promise<void>;
   logout: () => Promise<void>;
   clearError: () => void;
 }
@@ -37,11 +37,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     restoreUser();
   }, [restoreUser]);
 
-  const login = async (email: string, password: string) => {
+  const login = async (email: string, password: string, ownerApprovalPassword?: string) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.login({ email, password });
+      const data = await api.login({ email, password, ownerApprovalPassword });
       setUser(data.user);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Failed to sign in. Please check your credentials.";
@@ -52,11 +52,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   };
 
-  const register = async (email: string, password: string, displayName?: string) => {
+  const register = async (email: string, password: string, displayName?: string, ownerApprovalPassword?: string) => {
     setLoading(true);
     setError(null);
     try {
-      const data = await api.register({ email, password, displayName });
+      const data = await api.register({ email, password, displayName, ownerApprovalPassword });
       setUser(data.user);
     } catch (err) {
       const msg = err instanceof ApiError ? err.message : "Registration failed. Please check your details.";

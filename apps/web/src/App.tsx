@@ -378,7 +378,7 @@ export default function App() {
 
   if (loading) {
     return (
-      <div style={{ display: "grid", placeItems: "center", minHeight: "100vh", background: "#0b1020", color: "#8d83dd", font: "14px Manrope" }}>
+      <div style={{ display: "grid", placeItems: "center", minHeight: "100vh", background: "#09090b", color: "#f87171", font: "14px Manrope" }}>
         Restoring workspace session...
       </div>
     );

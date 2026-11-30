@@ -3,13 +3,13 @@
 :root {
     font-family: 'DM Sans', sans-serif;
     color: #e8eaf2;
-    background: #0b1020;
+    background: #09090b;
     font-synthesis: none;
     text-rendering: optimizeLegibility;
     --muted: #9299ae;
-    --line: #252c40;
-    --panel: #11182a;
-    --violet: #9b8cff;
+    --line: #27272f;
+    --panel: #121217;
+    --accent-red: #ef4444;
     --green: #67d6ad
 }
 
@@ -20,7 +20,7 @@
 body {
     margin: 0;
     min-width: 320px;
-    background: #0b1020
+    background: #09090b
 }
 
 .shell {
@@ -31,7 +31,7 @@ body {
 .sidebar {
     width: 252px;
     border-right: 1px solid var(--line);
-    background: #0d1323;
+    background: #0e0e12;
     padding: 25px 17px;
     display: flex;
     flex-direction: column;
@@ -49,7 +49,7 @@ body {
     width: 36px;
     height: 36px;
     border-radius: 11px;
-    background: linear-gradient(140deg, #a28cff, #6552d5);
+    background: linear-gradient(140deg, #ef4444, #b91c1c);
     display: grid;
     place-items: center;
     color: white
@@ -63,7 +63,7 @@ body {
 .brand span {
     font-size: 9px;
     letter-spacing: 2.8px;
-    color: #9c91e8
+    color: #f87171
 }
 
 .workspace {
@@ -114,7 +114,7 @@ body {
 .eyebrow {
     font-size: 9px;
     letter-spacing: 1.6px;
-    color: #8d83dd;
+    color: #f87171;
     font-weight: 700
 }
 
@@ -141,15 +141,15 @@ nav a,
 }
 
 nav a.active {
-    background: #242044;
-    color: #c4baff
+    background: #281116;
+    color: #fca5a5
 }
 
 nav a .new {
     font-size: 8px;
     margin-left: auto;
-    background: #39305d;
-    color: #c7bbff;
+    background: #4c1d24;
+    color: #fca5a5;
     border-radius: 4px;
     padding: 3px 5px
 }
@@ -166,7 +166,7 @@ nav a .new {
     border: 1px solid var(--line);
     border-radius: 9px;
     margin-bottom: 14px;
-    color: #a99cff
+    color: #f87171
 }
 
 .help b,
@@ -243,7 +243,7 @@ nav a .new {
 
 .search kbd {
     margin-left: auto;
-    border: 1px solid #343b50;
+    border: 1px solid #363642;
     border-radius: 4px;
     padding: 2px 4px;
     font-size: 9px
@@ -286,7 +286,7 @@ nav a .new {
 
 .welcome h1 em {
     font-style: normal;
-    color: #aa9cff
+    color: #f87171
 }
 
 .welcome p,
@@ -302,7 +302,7 @@ nav a .new {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: #9b8cff;
+    background: #ef4444;
     margin-right: 7px
 }
 
@@ -310,7 +310,7 @@ nav a .new {
     border: 0;
     border-radius: 8px;
     padding: 11px 15px;
-    background: linear-gradient(110deg, #8875f3, #a18cff);
+    background: linear-gradient(110deg, #dc2626, #f87171);
     color: white;
     display: inline-flex;
     align-items: center;
@@ -354,7 +354,7 @@ nav a .new {
 }
 
 .stat-top svg {
-    color: #8d83dd
+    color: #f87171
 }
 
 .stat-card>strong {
@@ -463,7 +463,7 @@ nav a .new {
 .schedule-dots i {
     width: 7px;
     height: 7px;
-    border: 1px solid #a18cff;
+    border: 1px solid #f87171;
     border-radius: 50%
 }
 
@@ -532,8 +532,8 @@ nav a .new {
     display: grid;
     place-items: center;
     border-radius: 11px;
-    background: #292248;
-    color: #b6a8ff
+    background: #33141a;
+    color: #fca5a5
 }
 
 .composer label,
@@ -549,8 +549,8 @@ nav a .new {
     width: 100%;
     height: 94px;
     margin-top: 8px;
-    background: #0c1221;
-    border: 1px solid #30384d;
+    background: #0d0d10;
+    border: 1px solid #32323c;
     border-radius: 8px;
     padding: 12px;
     color: #eef0f7;
@@ -561,7 +561,7 @@ nav a .new {
 
 .composer textarea:focus,
 .schedule-fields input:focus {
-    border-color: #8f7df0
+    border-color: #dc2626
 }
 
 .composer textarea::placeholder {
@@ -613,7 +613,7 @@ nav a .new {
 }
 
 .workflow-visual {
-    background: #0d1424;
+    background: #101015;
     border: 1px solid #252e42;
     border-radius: 9px;
     padding: 13px 15px
@@ -724,9 +724,9 @@ nav a .new {
 
 .schedule-fields input {
     height: 37px;
-    border: 1px solid #30384d;
+    border: 1px solid #32323c;
     border-radius: 7px;
-    background: #0c1221;
+    background: #0d0d10;
     color: #e9eaf2;
     padding: 0 10px;
     font: 11px 'DM Sans';
@@ -752,8 +752,8 @@ nav a .new {
     gap: 11px;
     align-items: center;
     text-align: left;
-    border: 1px solid #30384d;
-    background: #0d1424;
+    border: 1px solid #32323c;
+    background: #101015;
     color: #e7e9f1;
     border-radius: 9px;
     padding: 13px;
@@ -761,7 +761,7 @@ nav a .new {
 }
 
 .mode-option.selected {
-    border-color: #8f7df0;
+    border-color: #dc2626;
     background: #211d3a
 }
 
@@ -805,7 +805,7 @@ nav a .new {
 }
 
 .mode-radio {
-    color: #a99cff;
+    color: #f87171;
     font-size: 14px
 }
 
@@ -1213,8 +1213,8 @@ footer span {
 .schedule-fields select {
     width: 100%;
     height: 40px;
-    background: #0a0e1a;
-    border: 1px solid #283147;
+    background: #0a0a0d;
+    border: 1px solid #2b2b34;
     border-radius: 8px;
     color: #f0f2f9;
     font: 12px 'DM Sans';
@@ -1233,7 +1233,7 @@ footer span {
 
 .input-wrap input:focus,
 .schedule-fields select:focus {
-    border-color: #8f7df0
+    border-color: #dc2626
 }
 
 .auth-submit-btn {
@@ -1254,7 +1254,7 @@ footer span {
 .link-btn {
     background: none;
     border: none;
-    color: #9b8cff;
+    color: #ef4444;
     font-weight: 600;
     font-size: 11px;
     cursor: pointer;
@@ -1307,7 +1307,7 @@ footer span {
 
 .loading-badge {
     font-size: 10px;
-    color: #9b8cff;
+    color: #ef4444;
     background: #231f3f;
     padding: 3px 8px;
     border-radius: 10px
@@ -1316,7 +1316,7 @@ footer span {
 .empty-schedules {
     text-align: center;
     padding: 36px 20px;
-    background: #0d1323;
+    background: #0e0e12;
     border: 1px dashed #28324a;
     border-radius: 10px;
     color: #727b94
@@ -1402,7 +1402,7 @@ footer span {
 }
 
 .card-middle {
-    border-top: 1px solid #1c2336;
+    border-top: 1px solid #18181f;
     padding-top: 10px;
     display: flex;
     align-items: center;
@@ -1443,11 +1443,11 @@ footer span {
 .mini-pill.active-approve {
     background: #2b224e;
     border-color: #6551b3;
-    color: #c0b4ff
+    color: #fca5a5
 }
 
 .card-bottom {
-    border-top: 1px solid #1c2336;
+    border-top: 1px solid #18181f;
     padding-top: 10px;
     display: flex;
     justify-content: space-between;
@@ -1505,8 +1505,8 @@ footer span {
 }
 
 .research-mode-card {
-    background: #0d1424;
-    border: 1px solid #283147;
+    background: #101015;
+    border: 1px solid #2b2b34;
     border-radius: 10px;
     padding: 14px;
     cursor: pointer;
@@ -1522,8 +1522,8 @@ footer span {
 }
 
 .research-mode-card.selected {
-    border-color: #8f7df0;
-    background: #1a1733
+    border-color: #dc2626;
+    background: #1f0d11
 }
 
 .mode-icon-wrap {
@@ -1569,7 +1569,7 @@ footer span {
     letter-spacing: 0.5px;
     text-transform: uppercase;
     font-weight: 700;
-    color: #9b8cff;
+    color: #ef4444;
     background: #241f42;
     padding: 2px 7px;
     border-radius: 4px
@@ -1632,8 +1632,8 @@ footer span {
 .sub-input,
 .sub-select {
     height: 38px;
-    background: #0a0e1a;
-    border: 1px solid #283147;
+    background: #0a0a0d;
+    border: 1px solid #2b2b34;
     border-radius: 8px;
     color: #f0f2f9;
     font: 11px 'DM Sans';
@@ -1644,7 +1644,7 @@ footer span {
 
 .sub-input:focus,
 .sub-select:focus {
-    border-color: #8f7df0
+    border-color: #dc2626
 }
 
 .spin {
@@ -1686,7 +1686,7 @@ footer span {
 
 .meta-pill.mode {
     background: #252047;
-    color: #bdaeff
+    color: #fca5a5
 }
 
 .meta-pill.status.completed {
@@ -1726,7 +1726,7 @@ footer span {
 .executive-brief-card {
     background: #0e1528;
     border: 1px solid #24314f;
-    border-left: 3px solid #9b8cff;
+    border-left: 3px solid #ef4444;
     border-radius: 10px;
     padding: 18px;
     margin-bottom: 20px
@@ -1769,7 +1769,7 @@ footer span {
 }
 
 .source-card {
-    background: #0d1323;
+    background: #0e0e12;
     border: 1px solid #232c40;
     border-radius: 9px;
     overflow: hidden
@@ -1817,7 +1817,7 @@ footer span {
 
 .site-badge {
     font-size: 9px;
-    color: #9b8cff;
+    color: #ef4444;
     background: #231f42;
     padding: 1px 6px;
     border-radius: 4px;
@@ -1891,7 +1891,7 @@ footer span {
 .source-expanded-body {
     padding: 14px;
     border-top: 1px solid #1c2438;
-    background: #090d18
+    background: #070709
 }
 
 .source-summary-block {
@@ -1997,7 +1997,7 @@ footer span {
     padding: 12px 8px;
     font-size: 10px;
     color: #abb2c4;
-    border-bottom: 1px solid #1c2336
+    border-bottom: 1px solid #18181f
 }
 
 .session-row {
@@ -2064,8 +2064,8 @@ footer span {
 }
 
 .entitlement-pill.consumed {
-    background: #292248;
-    color: #bdaeff
+    background: #33141a;
+    color: #fca5a5
 }
 
 .providers-grid {
@@ -2075,8 +2075,8 @@ footer span {
 }
 
 .provider-card {
-    background: #0d1424;
-    border: 1px solid #262f47;
+    background: #101015;
+    border: 1px solid #2a2a33;
     border-radius: 10px;
     padding: 14px
 }
@@ -2115,8 +2115,8 @@ footer span {
 .provider-input-row input {
     flex: 1;
     height: 36px;
-    background: #0a0e1a;
-    border: 1px solid #283147;
+    background: #0a0a0d;
+    border: 1px solid #2b2b34;
     border-radius: 7px;
     color: #f0f2f9;
     padding: 0 10px;
@@ -2148,8 +2148,8 @@ footer span {
 }
 
 .variation-card {
-    background: #0d1424;
-    border: 1px solid #262f47;
+    background: #101015;
+    border: 1px solid #2a2a33;
     border-radius: 10px;
     padding: 12px;
     cursor: pointer;
@@ -2160,8 +2160,8 @@ footer span {
 }
 
 .variation-card.selected {
-    border-color: #8f7df0;
-    background: #1a1733
+    border-color: #dc2626;
+    background: #1f0d11
 }
 
 .variation-head {
@@ -2177,7 +2177,7 @@ footer span {
     object-fit: cover;
     border-radius: 8px;
     border: 1px solid #232c44;
-    background: #090d18
+    background: #070709
 }
 
 .variation-placeholder {
@@ -2203,7 +2203,7 @@ footer span {
 .variation-select-label {
     font-size: 10px;
     font-weight: 600;
-    color: #b6a8ff
+    color: #fca5a5
 }
 
 .studio-editor-grid {
@@ -2218,8 +2218,8 @@ footer span {
 .draft-textarea {
     width: 100%;
     min-height: 190px;
-    background: #0a0e1a;
-    border: 1px solid #283147;
+    background: #0a0a0d;
+    border: 1px solid #2b2b34;
     border-radius: 8px;
     color: #f0f2f9;
     padding: 12px;
@@ -2230,20 +2230,20 @@ footer span {
 }
 
 .draft-textarea:focus {
-    border-color: #8f7df0
+    border-color: #dc2626
 }
 
 .edited-badge {
     font-size: 8px;
     background: #262047;
-    color: #c0b4ff;
+    color: #fca5a5;
     padding: 2px 6px;
     border-radius: 4px;
     margin-left: 6px
 }
 
 .preview-box {
-    background: #0c1221;
+    background: #0d0d10;
     border: 1px solid #26304a;
     border-radius: 10px;
     padding: 16px;
@@ -2265,7 +2265,7 @@ footer span {
 
 .preview-tags {
     font-size: 11px;
-    color: #9b8cff;
+    color: #ef4444;
     font-weight: 600
 }
 

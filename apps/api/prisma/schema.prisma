@@ -72,6 +72,21 @@ enum UsageOperation {
   IMAGE
 }
 
+enum LinkedInConnectionStatus {
+  CONNECTED
+  DISCONNECTED
+  EXPIRED
+  REVOKED
+}
+
+enum LinkedInPublishStatus {
+  DRAFT
+  READY_TO_PUBLISH
+  PUBLISHING
+  PUBLISHED
+  PUBLISH_FAILED
+}
+
 model User {
   id                  String                     @id @default(cuid())
   email               String                     @unique
@@ -84,9 +99,12 @@ model User {
   providerConnections ProviderConnection[]
   generationJobs      GenerationJob[]
   generatedPosts      GeneratedPost[]
-  generatedImages     GeneratedImage[]
-  generationUsages    GenerationUsage[]
-  createdAt           DateTime                   @default(now())
+  generatedImages        GeneratedImage[]
+  generationUsages       GenerationUsage[]
+  linkedinConnection     LinkedInConnection?
+  linkedinOAuthStates    LinkedInOAuthState[]
+  linkedinPublishRecords LinkedInPublishRecord[]
+  createdAt              DateTime                   @default(now())
   updatedAt           DateTime                   @updatedAt
 }
 
@@ -256,8 +274,9 @@ model GeneratedPost {
   hashtags        String[]      @default([])
   imagePrompt1    String?       @db.Text
   selectedImageId String?
-  isEdited        Boolean       @default(false)
-  createdAt       DateTime      @default(now())
+  isEdited               Boolean                 @default(false)
+  publishRecords         LinkedInPublishRecord[]
+  createdAt              DateTime                @default(now())
   updatedAt       DateTime      @updatedAt
 
   @@index([userId, createdAt])
@@ -301,6 +320,71 @@ model GenerationUsage {
 
   @@index([userId, createdAt])
   @@index([jobId])
+}
+
+model LinkedInConnection {
+  id                    String                   @id @default(cuid())
+  userId                String                   @unique
+  user                  User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  linkedinMemberId      String
+  authorUrn             String
+  displayName           String?
+  email                 String?
+  profileImageUrl       String?                  @db.Text
+  encryptedAccessToken  String                   @db.Text
+  encryptedRefreshToken String?                  @db.Text
+  keyVersion            String                   @default("v1")
+  scopes                String[]                 @default([])
+  tokenExpiresAt        DateTime
+  refreshTokenExpiresAt DateTime?
+  status                LinkedInConnectionStatus @default(CONNECTED)
+  disconnectedAt        DateTime?
+  createdAt             DateTime                 @default(now())
+  updatedAt             DateTime                 @updatedAt
+
+  @@index([linkedinMemberId])
+  @@index([status])
+}
+
+model LinkedInOAuthState {
+  stateHash     String    @id
+  userId        String
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  redirectAfter String?
+  expiresAt     DateTime
+  consumedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([userId, expiresAt])
+  @@index([expiresAt])
+}
+
+model LinkedInPublishRecord {
+  id               String                @id @default(cuid())
+  userId           String
+  user             User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  generatedPostId  String?
+  generatedPost    GeneratedPost?        @relation(fields: [generatedPostId], references: [id], onDelete: SetNull)
+  jobId            String?
+  idempotencyKey   String
+  authorUrn        String
+  title            String
+  body             String                @db.Text
+  hashtags         String[]              @default([])
+  imageStorageKey  String?
+  linkedinImageUrn String?
+  linkedinPostUrn  String?
+  linkedinPostUrl  String?               @db.Text
+  status           LinkedInPublishStatus @default(READY_TO_PUBLISH)
+  errorMessage     String?               @db.Text
+  publishedAt      DateTime?
+  createdAt        DateTime              @default(now())
+  updatedAt        DateTime              @updatedAt
+
+  @@unique([userId, idempotencyKey])
+  @@index([userId, createdAt])
+  @@index([generatedPostId])
+  @@index([status])
 }
 
 

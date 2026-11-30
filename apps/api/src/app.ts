@@ -1,4 +1,5 @@
 import express, { type RequestHandler, type CookieOptions } from "express";
+import crypto from "node:crypto";
 import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
@@ -7,7 +8,7 @@ import jwt from "jsonwebtoken";
 import { PrismaClient } from "@prisma/client";
 import { z } from "zod";
 import { CronExpressionParser } from "cron-parser";
-import { getJwtSecret, getClientOrigin, getWebhookConfig, isProduction } from "./config/env.js";
+import { getJwtSecret, getClientOrigin, getWebhookConfig, isProduction, getOwnerApprovalPassword } from "./config/env.js";
 import { signWebhookPayload, verifyWebhookSignature } from "./utils/webhook-signer.js";
 import { encrypt } from "./utils/crypto.js";
 import { validateOutboundUrl, safeFetch, SSRFProtectionError } from "./utils/ssrf.js";
@@ -16,10 +17,19 @@ import { TinyFishService } from "./services/tinyfish-service.js";
 import { StorageService, validateImageBuffer, ImageValidationError } from "./services/storage-service.js";
 import { EntitlementService, EntitlementError } from "./services/entitlement-service.js";
 import { GenerationService, GenerationError } from "./services/generation-service.js";
+import { LinkedInService, LinkedInServiceError } from "./services/linkedin-service.js";
 import { maskApiKey } from "./services/ai-provider-adapters.js";
-import { authRateLimiter, triggerRateLimiter, researchRateLimiter, generationRateLimiter } from "./middleware/rate-limiter.js";
+import {
+  authRateLimiter,
+  triggerRateLimiter,
+  researchRateLimiter,
+  generationRateLimiter,
+  linkedinOAuthRateLimiter,
+  linkedinPublishRateLimiter
+} from "./middleware/rate-limiter.js";
 
 const app = express();
+app.set("trust proxy", 1);
 const prisma = new PrismaClient();
 const nonceService = new NonceService(prisma);
 const tinyfishService = new TinyFishService();
@@ -30,6 +40,10 @@ const generationService = new GenerationService({
   storageService,
   entitlementService,
   nonceService
+});
+const linkedInService = new LinkedInService({
+  prisma,
+  storageService
 });
 
 const CLIENT_ORIGIN = getClientOrigin();
@@ -142,15 +156,26 @@ const auth: RequestHandler = (req, res, next) => {
   }
 };
 
+const verifyOwnerApprovalPassword = (provided?: string): boolean => {
+  const expected = getOwnerApprovalPassword();
+  if (!expected) return true;
+  if (!provided) return false;
+  const a = Buffer.from(provided.trim(), "utf8");
+  const b = Buffer.from(expected, "utf8");
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+};
+
 const registerSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
   password: z.string().min(12).max(128),
-  displayName: z.string().trim().min(1).max(80).optional()
+  displayName: z.string().trim().min(1).max(80).optional(),
+  ownerApprovalPassword: z.string().max(200).optional()
 });
 
 const loginSchema = z.object({
   email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-  password: z.string().min(1).max(128)
+  password: z.string().min(1).max(128),
+  ownerApprovalPassword: z.string().max(200).optional()
 });
 
 const scheduleCreateSchema = z.object({
@@ -179,12 +204,22 @@ const scheduleCreateSchema = z.object({
 const scheduleUpdateSchema = scheduleCreateSchema.partial();
 
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", service: "linkedin-studio-api" });
+  res.json({
+    status: "ok",
+    service: "linkedin-studio-api",
+    ownerApprovalRequired: Boolean(getOwnerApprovalPassword())
+  });
 });
 
 app.post("/api/auth/register", authRateLimiter, async (req, res, next) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid registration details", details: parsed.error.flatten() });
+  if (!verifyOwnerApprovalPassword(parsed.data.ownerApprovalPassword)) {
+    return res.status(403).json({
+      error: "Invalid or missing Owner's Approval Password",
+      code: "OWNER_APPROVAL_REQUIRED"
+    });
+  }
   try {
     const secret = requireJwtSecret();
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
@@ -206,6 +241,12 @@ app.post("/api/auth/register", authRateLimiter, async (req, res, next) => {
 app.post("/api/auth/login", authRateLimiter, async (req, res, next) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) return res.status(400).json({ error: "Invalid login details" });
+  if (!verifyOwnerApprovalPassword(parsed.data.ownerApprovalPassword)) {
+    return res.status(403).json({
+      error: "Invalid or missing Owner's Approval Password",
+      code: "OWNER_APPROVAL_REQUIRED"
+    });
+  }
   try {
     const secret = requireJwtSecret();
     const user = await prisma.user.findUnique({ where: { email: parsed.data.email } });
@@ -801,6 +842,151 @@ app.get("/api/images/:id", auth, async (req, res, next) => {
     res.setHeader("Cache-Control", "private, max-age=300");
     res.setHeader("X-Content-Type-Options", "nosniff");
     return res.send(buffer);
+  } catch (error) {
+    return next(error);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Milestone 4: LinkedIn OAuth 2.0 & Official Posts API Publishing
+// ---------------------------------------------------------------------------
+
+const linkedInPublishSchema = z.object({
+  generationJobId: z.string().trim().min(5).max(100).optional(),
+  title: z.string().trim().min(1).max(300),
+  body: z.string().trim().min(1).max(2900),
+  hashtags: z.array(z.string().trim().max(80)).max(20).optional().default([]),
+  includeImage: z.boolean().optional().default(false),
+  idempotencyKey: z.string().trim().min(8).max(128),
+  confirmed: z.literal(true)
+});
+
+app.get("/api/auth/linkedin", auth, linkedinOAuthRateLimiter, async (req, res, next) => {
+  try {
+    const redirectAfter = typeof req.query.redirectAfter === "string" ? req.query.redirectAfter : undefined;
+    const { authUrl } = await linkedInService.createAuthorizationUrl(res.locals.userId, redirectAfter);
+    if (req.query.mode === "json") {
+      return res.json({ authUrl });
+    }
+    return res.redirect(302, authUrl);
+  } catch (error: any) {
+    if (error instanceof LinkedInServiceError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
+    return next(error);
+  }
+});
+
+app.get("/api/auth/linkedin/callback", linkedinOAuthRateLimiter, async (req, res, next) => {
+  const wantsJson = req.query.format === "json" || req.header("accept")?.includes("application/json");
+  let expectedUserId: string | undefined;
+  const cookieToken = req.cookies?.[COOKIE_NAME];
+  if (typeof cookieToken === "string" && cookieToken) {
+    try {
+      const payload = jwt.verify(cookieToken, requireJwtSecret()) as { sub: string };
+      expectedUserId = payload.sub;
+    } catch {
+      // If session cookie is absent/expired, DB stateRecord.userId still governs single-use state binding
+    }
+  }
+
+  try {
+    const result = await linkedInService.handleOAuthCallback({
+      code: typeof req.query.code === "string" ? req.query.code : undefined,
+      state: typeof req.query.state === "string" ? req.query.state : undefined,
+      error: typeof req.query.error === "string" ? req.query.error : undefined,
+      errorDescription: typeof req.query.error_description === "string" ? req.query.error_description : undefined,
+      expectedUserId
+    });
+
+    if (wantsJson) {
+      return res.status(200).json({ connection: result.connection, redirectAfter: result.redirectAfter });
+    }
+    return res.redirect(302, `${CLIENT_ORIGIN}/?linkedin=connected`);
+  } catch (error: any) {
+    if (error instanceof LinkedInServiceError) {
+      if (wantsJson) {
+        return res.status(error.statusCode).json({ error: error.message, code: error.code });
+      }
+      return res.redirect(302, `${CLIENT_ORIGIN}/?linkedin_error=${encodeURIComponent(error.message)}`);
+    }
+    return next(error);
+  }
+});
+
+app.get("/api/auth/linkedin/status", auth, async (_req, res, next) => {
+  try {
+    const connection = await linkedInService.getConnectionStatus(res.locals.userId);
+    return res.json({ connection });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/linkedin/connection/status", auth, async (_req, res, next) => {
+  try {
+    const connection = await linkedInService.getConnectionStatus(res.locals.userId);
+    return res.json({ connection });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.delete("/api/auth/linkedin", auth, linkedinOAuthRateLimiter, async (_req, res, next) => {
+  try {
+    const connection = await linkedInService.disconnect(res.locals.userId);
+    return res.json({ connection });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.post("/api/linkedin/publish", auth, linkedinPublishRateLimiter, async (req, res, next) => {
+  const parsed = linkedInPublishSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: "Invalid LinkedIn publish request (explicit confirmation and valid content required)",
+      details: parsed.error.flatten()
+    });
+  }
+
+  try {
+    const { record, deduplicated } = await linkedInService.publishPost({
+      userId: res.locals.userId,
+      generationJobId: parsed.data.generationJobId,
+      title: parsed.data.title,
+      body: parsed.data.body,
+      hashtags: parsed.data.hashtags,
+      includeImage: parsed.data.includeImage,
+      idempotencyKey: parsed.data.idempotencyKey,
+      confirmed: parsed.data.confirmed
+    });
+    return res.status(deduplicated ? 200 : 201).json({ record, deduplicated });
+  } catch (error: any) {
+    if (error instanceof LinkedInServiceError) {
+      return res.status(error.statusCode).json({ error: error.message, code: error.code });
+    }
+    return next(error);
+  }
+});
+
+app.get("/api/linkedin/posts", auth, async (_req, res, next) => {
+  try {
+    const posts = await linkedInService.listPublishHistory(res.locals.userId);
+    return res.json({ posts });
+  } catch (error) {
+    return next(error);
+  }
+});
+
+app.get("/api/linkedin/posts/:id", auth, async (req, res, next) => {
+  const id = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+  try {
+    const post = await linkedInService.getPublishRecord(res.locals.userId, id);
+    if (!post) {
+      return res.status(404).json({ error: "Published post record not found" });
+    }
+    return res.json({ post });
   } catch (error) {
     return next(error);
   }

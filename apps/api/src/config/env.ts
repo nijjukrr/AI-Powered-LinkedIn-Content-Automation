@@ -248,3 +248,62 @@ export const getTinyFishApiKey = (): string => {
   }
   return apiKey;
 };
+
+export interface LinkedInOAuthConfig {
+  clientId: string;
+  clientSecret: string;
+  redirectUri: string;
+  apiVersion: string;
+  scopes: string[];
+  oauthBaseUrl: string;
+  apiBaseUrl: string;
+}
+
+/**
+ * Reads LinkedIn OAuth 2.0 & Posts API configuration.
+ * Fails closed when client credentials or redirect URI are not configured.
+ */
+export const getLinkedInConfig = (): LinkedInOAuthConfig => {
+  const clientId = process.env.LINKEDIN_CLIENT_ID?.trim();
+  const clientSecret = process.env.LINKEDIN_CLIENT_SECRET?.trim();
+  const redirectUri = process.env.LINKEDIN_REDIRECT_URI?.trim();
+  const apiVersion = (process.env.LINKEDIN_API_VERSION?.trim() || "202502").replace(/[^0-9]/g, "");
+
+  if (!clientId || !clientSecret || !redirectUri) {
+    throw new Error("LinkedIn OAuth is not configured (LINKEDIN_CLIENT_ID, LINKEDIN_CLIENT_SECRET, LINKEDIN_REDIRECT_URI required)");
+  }
+
+  let parsedRedirect: URL;
+  try {
+    parsedRedirect = new URL(redirectUri);
+  } catch {
+    throw new Error("LINKEDIN_REDIRECT_URI must be a valid URL");
+  }
+
+  if (isProduction() && parsedRedirect.protocol !== "https:") {
+    throw new Error("LINKEDIN_REDIRECT_URI must use HTTPS in production");
+  }
+
+  const rawScopes = process.env.LINKEDIN_SCOPES?.trim();
+  const scopes = rawScopes
+    ? rawScopes.split(/[\s,]+/).map((s) => s.trim()).filter(Boolean)
+    : ["openid", "profile", "email", "w_member_social"];
+
+  return {
+    clientId,
+    clientSecret,
+    redirectUri,
+    apiVersion: apiVersion.length === 6 ? apiVersion : "202502",
+    scopes,
+    oauthBaseUrl: (process.env.LINKEDIN_OAUTH_BASE_URL?.trim() || "https://www.linkedin.com/oauth/v2").replace(/\/+$/, ""),
+    apiBaseUrl: (process.env.LINKEDIN_API_BASE_URL?.trim() || "https://api.linkedin.com").replace(/\/+$/, "")
+  };
+};
+
+/**
+ * Optional Owner's Approval Password for gating login & registration in public deployments.
+ */
+export const getOwnerApprovalPassword = (): string | null => {
+  const raw = process.env.OWNER_APPROVAL_PASSWORD?.trim();
+  return raw ? raw : null;
+};
