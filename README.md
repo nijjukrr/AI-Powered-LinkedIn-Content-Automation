@@ -12,6 +12,18 @@
 
 > **A full-stack AI content creation and LinkedIn publishing platform** combining web research, structured post & image generation, private object storage, n8n workflow orchestration, and direct LinkedIn OAuth 2.0 publishing with explicit user confirmation.
 
+**Live Application (Vercel Frontend):** [https://web-idqzujgc6-nijjukrrs-projects.vercel.app](https://web-idqzujgc6-nijjukrrs-projects.vercel.app)
+
+### Current Deployment Status
+
+| Component | Status | Notes |
+| :--- | :--- | :--- |
+| **Frontend (Vercel)** | Deployed | Accessible at [`web-idqzujgc6-nijjukrrs-projects.vercel.app`](https://web-idqzujgc6-nijjukrrs-projects.vercel.app) (currently gated by Vercel Deployment Protection / SSO) |
+| **Backend (`apps/api` / Render)** | Prepared locally | Configured in [`render.yaml`](render.yaml); live Render service provisioning & [`vercel.json`](vercel.json) `/api/*` rewrite target pending |
+| **Database & Storage (Neon)** | Provisioned & local-verified | Neon PostgreSQL (6 Prisma migrations) and Neon S3 verified locally; production Render wiring pending |
+| **LinkedIn OAuth & Publishing** | Implemented & mock-tested | Tested with mocked LinkedIn APIs & Express routes; live production OAuth & publishing pending Render URL & Portal setup |
+| **AI Generation & n8n Callbacks** | Local E2E verified | Verified end-to-end with `mock:n8n` + Neon S3; n8n Cloud `TRUSTED_CALLBACK_HOSTS` update pending permanent Render domain |
+
 ---
 
 ## 1. Project Overview
