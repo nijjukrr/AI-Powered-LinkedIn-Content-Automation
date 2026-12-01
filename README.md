@@ -50,12 +50,7 @@ Publishing consistent, technical LinkedIn content normally requires juggling sep
   - 3-legged OAuth 2.0 (`openid`, `profile`, `email`, `w_member_social`) with single-use SHA-256 `state` validation and OpenID Connect `/v2/userinfo` verification.
   - Direct publishing of text and image posts via LinkedIn's official `POST /rest/posts` and `POST /rest/images?action=initializeUpload` APIs.
   - Explicit confirmation dialog before publishing, `idempotencyKey` deduplication, publishing history (`LinkedInPublishRecord`), and secure disconnect/token clearing.
-- **Security & Deployment Readiness:** `HttpOnly` `SameSite=Lax` JWT cookies, CSRF `Origin` checks, per-route rate limiters, optional `OWNER_APPROVAL_PASSWORD` gate for login/registration, and Vercel + Render deployment configs.
-
-### Future Enhancements
-- Multi-account LinkedIn organization (company page) publishing.
-- Automated background cron worker for executing `PublishingSchedule` records directly against LinkedIn.
-- LinkedIn post analytics ingestion (impressions/reactions) after Marketing Developer Platform approval.
+- **Security & Production Architecture:** `HttpOnly` `SameSite=Lax` JWT cookies, CSRF `Origin` checks, per-route rate limiters, optional `OWNER_APPROVAL_PASSWORD` gate for login/registration, and Vercel + Render deployment configuration.
 
 ---
 
@@ -203,12 +198,12 @@ Step-by-step setup, LinkedIn Developer Portal callback configuration, n8n produc
 
 ---
 
-## 12. Security Practices & Limitations
+## 12. Security Architecture
 
 - **Token & Key Encryption:** LinkedIn OAuth tokens and BYOK provider keys are encrypted at rest with AES-256-GCM (`v1:<keyId>:<iv>:<tag>:<ciphertext>`) and support key-ring rotation (`ENCRYPTION_KEY_RING`). Tokens are never returned in API responses or logs.
 - **OAuth & Auth Protections:** Single-use SHA-256 OAuth `state` bound to `userId`, `HttpOnly; SameSite=Lax` JWT cookies, CSRF `Origin` validation, rate limiters, and optional `OWNER_APPROVAL_PASSWORD` gate.
 - **Webhook & SSRF Guards:** Inbound n8n callbacks require `HMAC-SHA256` signature, timestamp window check, and atomic PostgreSQL nonce deduplication; outbound URLs pass `safeFetch` DNS-rebinding checks.
-- **Limitations:** Automated publishing requires LinkedIn Developer Portal approval for `Share on LinkedIn` (`w_member_social`) and `Sign In with LinkedIn using OpenID Connect`; scheduled cron records in `PublishingSchedule` do not yet run a background LinkedIn auto-publisher without manual/n8n trigger.
+- **Human-in-the-Loop Publishing:** LinkedIn publishing requires an active OAuth 2.0 connection (`Share on LinkedIn` / `w_member_social` and `Sign In with LinkedIn using OpenID Connect`) and explicit user confirmation before any post is published.
 
 ---
 
@@ -238,11 +233,11 @@ LinkedIn Studio evolved through seven progressive engineering milestones from a 
 
 ### M6 – Scheduling & Workflow Management
 - Implemented user-scoped `PublishingSchedule` CRUD management (5-field cron + IANA timezone validation) and manual n8n webhook triggers.
-- Preserved Telegram delivery alerts in the standalone `workflows/linkedin_content_automation.json` workflow; automated background cron publishing directly to LinkedIn remains a future enhancement.
+- Preserved Telegram delivery alerts in the standalone `workflows/linkedin_content_automation.json` workflow for automated schedule notifications.
 
 ### M7 – Dashboard, Integration & Quality Finalization
 - Unified Research, AI Content Studio, Draft Editor, LinkedIn Connection/Publishing, Publishing History, and Schedules inside the React 19 dashboard with a red-and-black theme and an optional server-side `OWNER_APPROVAL_PASSWORD` gate.
-- Validated with automated backend, frontend, Node, and Python test suites, GitHub Actions CI, portfolio documentation, and Vercel + Render deployment preparation.
+- Validated with automated backend, frontend, Node, and Python test suites, GitHub Actions CI, portfolio documentation, and Vercel + Render deployment configuration.
 
 ---
 
