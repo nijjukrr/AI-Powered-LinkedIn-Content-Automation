@@ -12,7 +12,7 @@
 
 > **A full-stack AI content creation and LinkedIn publishing platform** combining web research, structured post & image generation, private object storage, n8n workflow orchestration, and direct LinkedIn OAuth 2.0 publishing with explicit user confirmation.
 
-**Live Application:** [https://web-idqzujgc6-nijjukrrs-projects.vercel.app](https://web-idqzujgc6-nijjukrrs-projects.vercel.app)
+**Live Application:** [https://web-roan-sigma-63.vercel.app/](https://web-roan-sigma-63.vercel.app/)
 
 ---
 
